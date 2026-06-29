@@ -234,23 +234,55 @@ def blank_slide(design, date_str=""):
 
 OLLAMA_URL = "http://localhost:11434"
 # Preferred Ollama model. If it is not pulled, the first available model is used.
-OLLAMA_MODEL = "llama3.2:1b"
+#   Faithfulness/quality on CPU (bigger = more faithful but slower per slide):
+#     qwen2.5:1.5b  fast,  ~5-10 s   (better than llama3.2:1b at following rules)
+#     qwen2.5:3b    balanced, ~10-20 s   <- recommended
+#     qwen2.5:7b    best,  ~30-50 s   (laggy for live, fine for the final slide)
+OLLAMA_MODEL = "qwen2.5:3b"
 
+# The prompt is deliberately EXTRACTIVE: the model must reorganise the speaker's
+# own words, never invent. This is the main lever against hallucinated / generic
+# "presentation-speak" text.
 _SLIDE_SYSTEM_PROMPT = (
-    "You turn a transcript of someone speaking into a single, concise "
-    "presentation slide. Respond with ONLY a JSON object of the form:\n"
-    '{"title": "...", "body": [{"kind": "header"|"bullet", "level": 0, "text": "..."}]}\n'
-    "Rules:\n"
-    "- title: a short headline (max ~8 words) capturing the topic.\n"
-    '- body: 2 to 6 items. Use "bullet" for points and an occasional "header" '
-    "to group related bullets.\n"
-    "- Use level 1 for a sub-point under the previous bullet, otherwise level 0.\n"
-    "- Split long or multi-idea sentences into several short bullets or "
-    "sub-bullets instead of one long bullet.\n"
-    "- Emphasise the 1-3 most important words per bullet by wrapping them in "
-    "**double asterisks**.\n"
-    "- Keep the speaker's own language. Summarise; never invent facts."
+    "You convert a transcript of someone speaking into slide notes. Your job is "
+    "to ORGANISE the speaker's own words into a list of points, not to write new "
+    "content.\n"
+    "Respond with ONLY a JSON object of the form:\n"
+    '{"title": "...", "body": [{"kind": "bullet"|"header", "level": 0, "text": "..."}]}\n'
+    "Hard rules:\n"
+    "1. Use ONLY facts, names, numbers and claims that are actually in the "
+    "transcript. Never add, infer, guess or embellish.\n"
+    "2. COVER EVERYTHING. Turn every distinct statement the speaker makes into "
+    "its own bullet, in the order spoken. Never drop, skip, summarise away or "
+    "merge separate statements together. The slide must keep ALL points from the "
+    "transcript, including the earlier ones - later points are ADDED, they do "
+    "not replace earlier points.\n"
+    "3. Reuse the speaker's own wording; only drop filler words (\"okay\", \"so\", "
+    "\"um\") and fix obvious grammar. Do NOT rephrase into formal language.\n"
+    "4. One idea per bullet. If one sentence contains several ideas, split it "
+    "into multiple bullets, using level 1 for a sub-point under the bullet above.\n"
+    "5. title: a short, natural phrase naming the overall topic (not a list of "
+    "keywords).\n"
+    "6. You may wrap one or two genuinely stressed words in **double asterisks**; "
+    "when in doubt use none. headers are optional and only group related bullets."
 )
+
+# One faithful example (few-shot) — anchors the extractive behaviour for small
+# models: the output reuses the speaker's facts and wording, invents nothing.
+_FEWSHOT_USER = (
+    "so today i want to walk through the new onboarding flow. the old process "
+    "was slow and needed a lot of manual steps. we automated the identity checks "
+    "and cut signup time to about two minutes."
+)
+_FEWSHOT_ASSISTANT = json.dumps({
+    "title": "New Onboarding Flow",
+    "body": [
+        {"kind": "bullet", "level": 0,
+         "text": "Old process was **slow** and needed many manual steps"},
+        {"kind": "bullet", "level": 0, "text": "Automated the identity checks"},
+        {"kind": "bullet", "level": 0, "text": "Cut signup time to about **two minutes**"},
+    ],
+})
 
 
 def _http_get_json(url, timeout=3):
@@ -311,7 +343,7 @@ class OllamaBuilder:
             return
         names = [m.get("name", "") for m in tags.get("models", [])]
         if not names:
-            self.detail = "running but no models pulled (try: ollama pull llama3.2:1b)"
+            self.detail = "running but no models pulled (try: ollama pull qwen2.5:3b)"
             return
         if self.model in names:
             chosen = self.model
@@ -329,11 +361,15 @@ class OllamaBuilder:
             "model": self.model,
             "messages": [
                 {"role": "system", "content": _SLIDE_SYSTEM_PROMPT},
+                {"role": "user", "content": _FEWSHOT_USER},
+                {"role": "assistant", "content": _FEWSHOT_ASSISTANT},
                 {"role": "user", "content": text},
             ],
             "stream": False,
             "format": "json",
-            "options": {"temperature": 0.2},
+            # temperature 0 = deterministic, least "creative" (least hallucination);
+            # num_ctx wide enough to hold a whole part so nothing gets truncated.
+            "options": {"temperature": 0, "num_ctx": 4096},
         }
         try:
             resp = _http_post_json(self.url + "/api/chat", payload, timeout=self.timeout)
