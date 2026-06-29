@@ -11,3 +11,13 @@ nltk
 # Pulls in transformers + torch on first install. Comment this out if you only
 # want pause-based segmentation; the program falls back automatically.
 deepmultilingualpunctuation
+
+# Live slide rendering (compose the slide image, save PNG). The window uses
+# tkinter, which ships with Python on Windows.
+Pillow
+
+# Slide layout is built by a local Ollama model. Install it in PowerShell with:
+#   irm https://ollama.com/install.ps1 | iex
+# then pull a model:  ollama pull llama3.2:1b
+# No Python package needed; the app talks to Ollama's local HTTP API. Without
+# Ollama it falls back to a heuristic (no-AI) slide builder automatically.
