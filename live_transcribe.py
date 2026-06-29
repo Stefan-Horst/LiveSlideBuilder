@@ -14,8 +14,13 @@ Pipeline
 3. Each time Vosk closes an utterance (on a natural pause), the text is sent
    to a background worker that restores punctuation with
    `deepmultilingualpunctuation` and splits it into sentences with `nltk`.
-   The resulting sentences are appended (in order) to an in-memory array.
-4. Press ESC to stop. The array of sentences is written to a .txt file.
+   Every finished sentence is appended to disk live (and flushed):
+     - the complete transcript:  transcripts/<timestamp>/complete.txt
+     - the current part file:     transcripts/<timestamp>/partNN.txt
+   Saying the cue sentence "go to the next slide" starts a new part file. The
+   cue is kept in complete.txt (which holds the raw recorded speech) but is left
+   out of the part files. Speech before the first cue becomes part 1.
+4. Press ESC to stop.
 
 Dependencies (see requirements.txt):
     pip install sounddevice vosk nltk deepmultilingualpunctuation
@@ -26,6 +31,7 @@ downloaded automatically on first run.
 
 import sys
 import os
+import re
 import json
 import time
 import queue
@@ -72,8 +78,13 @@ BUILTIN_KEYWORDS = (
     "intel smart sound", "microphone array", "synaptics", "amd audio",
 )
 
-# Where the final transcript file is written.
+# Where transcripts are written. Each recording session gets its own subfolder:
+#   <OUTPUT_DIR>/<timestamp>/complete.txt  +  part01.txt, part02.txt, ...
 OUTPUT_DIR = "transcripts"
+
+# Saying this sentence starts a new part file. It is matched case- and
+# punctuation-insensitively, and is never written to any file.
+CUE_PHRASE = "go to the next slide"
 
 # Key codes returned by msvcrt.getwch()
 KEY_SPACE = " "
@@ -351,6 +362,24 @@ def make_segmenter(nltk, restore_punctuation):
 
 
 # --------------------------------------------------------------------------- #
+# Cue detection (voice command to split the transcript into parts)
+# --------------------------------------------------------------------------- #
+
+def _normalize(text):
+    """Lower-case, drop punctuation, and collapse whitespace for comparison."""
+    text = re.sub(r"[^\w\s]", " ", text.lower())
+    return re.sub(r"\s+", " ", text).strip()
+
+
+_CUE_NORMALIZED = _normalize(CUE_PHRASE)
+
+
+def is_cue(sentence):
+    """True if a segmented sentence is exactly the part-splitting cue phrase."""
+    return _normalize(sentence) == _CUE_NORMALIZED
+
+
+# --------------------------------------------------------------------------- #
 # Recording / transcription loop
 # --------------------------------------------------------------------------- #
 
@@ -382,11 +411,12 @@ def show_partial(text):
     sys.stdout.flush()
 
 
-def record_and_transcribe(sd, recognizer, device_idx, samplerate, segment, sentences):
+def record_and_transcribe(sd, recognizer, device_idx, samplerate, segment, writer):
     """
-    Stream microphone audio into Vosk until ESC is pressed. Finalized
-    utterances are segmented (in a background thread) and appended to
-    `sentences` in order.
+    Stream microphone audio into Vosk until ESC is pressed. Finalized utterances
+    are segmented in a background thread; each resulting sentence is either the
+    cue (-> start a new part) or written live, via `writer`, to both the
+    complete transcript and the current part file.
     """
     audio_q = queue.Queue()
     text_q = queue.Queue()
@@ -401,7 +431,10 @@ def record_and_transcribe(sd, recognizer, device_idx, samplerate, segment, sente
             if utterance is None:
                 break
             for sentence in segment(utterance):
-                sentences.append(sentence)
+                if is_cue(sentence):
+                    writer.add_cue(sentence)
+                else:
+                    writer.add_sentence(sentence)
 
     worker = threading.Thread(target=segmentation_worker, daemon=True)
     worker.start()
@@ -458,17 +491,92 @@ def record_and_transcribe(sd, recognizer, device_idx, samplerate, segment, sente
 
 
 # --------------------------------------------------------------------------- #
-# Output
+# Output (live, during recording)
 # --------------------------------------------------------------------------- #
 
-def save_sentences(sentences):
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
-    timestamp = time.strftime("%Y%m%d_%H%M%S")
-    path = os.path.join(OUTPUT_DIR, f"transcript_{timestamp}.txt")
-    with open(path, "w", encoding="utf-8") as f:
-        for sentence in sentences:
-            f.write(sentence + "\n")
-    return os.path.abspath(path)
+class TranscriptWriter:
+    """
+    Writes transcribed sentences to disk live, while recording:
+
+        <OUTPUT_DIR>/<timestamp>/complete.txt   -> every sentence, in order
+        <OUTPUT_DIR>/<timestamp>/partNN.txt     -> sentences of one part
+
+    A "part" is the speech between two cue sentences. The cue is written to
+    complete.txt (the raw transcript) but not to the part files. Recording
+    starts with part 1 active, so anything said before the first cue is part 1.
+
+    Files are created lazily (an empty part produces no file) and are flushed
+    after every sentence so the .txt files grow live during recording.
+    """
+
+    def __init__(self, base_dir=OUTPUT_DIR):
+        timestamp = time.strftime("%Y%m%d_%H%M%S")
+        # Guard against two sessions starting within the same second.
+        session_dir = os.path.join(base_dir, timestamp)
+        suffix = 1
+        while os.path.exists(session_dir):
+            suffix += 1
+            session_dir = os.path.join(base_dir, f"{timestamp}_{suffix}")
+        os.makedirs(session_dir)
+        self.session_dir = session_dir
+        self.complete_path = os.path.join(self.session_dir, "complete.txt")
+
+        self.part_paths = []       # paths of the part files actually created
+        self.parts = []            # list of [sentence, ...] per part (for summary)
+        self.sentence_count = 0
+
+        self._complete_file = None
+        self._part_file = None
+        self._parts_created = 0
+        self._pending_new_part = False
+        self._lock = threading.Lock()
+
+    def _open_new_part(self):
+        if self._part_file is not None:
+            self._part_file.close()
+        self._parts_created += 1
+        path = os.path.join(self.session_dir, f"part{self._parts_created:02d}.txt")
+        self._part_file = open(path, "w", encoding="utf-8")
+        self.part_paths.append(path)
+        self.parts.append([])
+
+    def add_sentence(self, sentence):
+        """Append one sentence to the complete file and the current part file."""
+        with self._lock:
+            if self._complete_file is None:
+                self._complete_file = open(self.complete_path, "w", encoding="utf-8")
+            self._complete_file.write(sentence + "\n")
+            self._complete_file.flush()
+
+            if self._part_file is None or self._pending_new_part:
+                self._open_new_part()
+                self._pending_new_part = False
+            self._part_file.write(sentence + "\n")
+            self._part_file.flush()
+            self.parts[-1].append(sentence)
+
+            self.sentence_count += 1
+
+    def add_cue(self, sentence):
+        """Write the cue to the complete transcript only (it is part of the raw
+        recorded speech), then start a new part for the sentences that follow.
+        The cue is intentionally not written to any part file."""
+        with self._lock:
+            if self._complete_file is None:
+                self._complete_file = open(self.complete_path, "w", encoding="utf-8")
+            self._complete_file.write(sentence + "\n")
+            self._complete_file.flush()
+            self._pending_new_part = True
+            self.sentence_count += 1
+
+    def close(self):
+        with self._lock:
+            if self._complete_file is not None:
+                self._complete_file.close()
+                self._complete_file = None
+            if self._part_file is not None:
+                self._part_file.close()
+                self._part_file = None
 
 
 # --------------------------------------------------------------------------- #
@@ -502,29 +610,38 @@ def main():
     segment = make_segmenter(nltk, restore_punctuation)
 
     # --- record ---
-    sentences = []
+    writer = TranscriptWriter()
     print("\nReady.")
-    print("  SPACE = start recording")
-    print("  ESC   = stop recording and save")
-    print("  Ctrl+C = quit without saving")
+    print("  SPACE  = start recording")
+    print(f'  say "{CUE_PHRASE}" = start a new part file')
+    print("  ESC    = stop recording and save")
+    print("  Ctrl+C = stop (files written so far are kept)")
     try:
         wait_for_key({KEY_SPACE})
         recognizer = mods["KaldiRecognizer"](speech_model, samplerate)
-        record_and_transcribe(sd, recognizer, device_idx, samplerate, segment, sentences)
+        record_and_transcribe(sd, recognizer, device_idx, samplerate, segment, writer)
     except KeyboardInterrupt:
-        print("\nInterrupted. Nothing was saved.")
-        sys.exit(0)
+        print("\nInterrupted.")
+    finally:
+        writer.close()
 
-    # --- output ---
-    print(f"\nCaptured {len(sentences)} segment(s):")
-    for i, sentence in enumerate(sentences, 1):
-        print(f"  {i:>3}. {sentence}")
-
-    if sentences:
-        path = save_sentences(sentences)
-        print(f"\nSaved to: {path}")
-    else:
+    # --- summary ---
+    if writer.sentence_count == 0:
         print("\nNo speech was captured; nothing was saved.")
+        try:
+            os.rmdir(writer.session_dir)  # remove the (empty) session folder
+        except OSError:
+            pass
+        return
+
+    print(f"\nCaptured {writer.sentence_count} sentence(s) in "
+          f"{len(writer.parts)} part(s):")
+    for i, part in enumerate(writer.parts, 1):
+        print(f"\n  --- part {i}  ({os.path.basename(writer.part_paths[i - 1])}) ---")
+        for sentence in part:
+            print(f"    {sentence}")
+    print(f"\nComplete transcript: {os.path.abspath(writer.complete_path)}")
+    print(f"Session folder:      {os.path.abspath(writer.session_dir)}")
 
 
 if __name__ == "__main__":
