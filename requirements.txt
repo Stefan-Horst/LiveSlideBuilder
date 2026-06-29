@@ -16,6 +16,13 @@ deepmultilingualpunctuation
 # tkinter, which ships with Python on Windows.
 Pillow
 
+# Optional: build slides with the Claude API instead of the local model.
+# Put an API key in .env (ANTHROPIC_API_KEY=...) to enable it; with no key the
+# app keeps using the offline Ollama model. `anthropic` is the Claude SDK;
+# `python-dotenv` loads the .env file.
+anthropic
+python-dotenv
+
 # Slide layout is built by a local Ollama model. Install it in PowerShell with:
 #   irm https://ollama.com/install.ps1 | iex
 # then pull a model:  ollama pull qwen2.5:3b

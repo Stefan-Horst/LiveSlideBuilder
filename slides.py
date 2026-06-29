@@ -245,6 +245,12 @@ OLLAMA_URL = "http://localhost:11434"
 #     qwen2.5:7b    best,  ~30-50 s   (laggy for live, fine for the final slide)
 OLLAMA_MODEL = "qwen2.5:3b"
 
+# Claude API model, used when an ANTHROPIC_API_KEY is provided (online, higher
+# quality). The reference default is the most capable Opus model; set
+# CLAUDE_MODEL in .env to e.g. claude-sonnet-4-6 or claude-haiku-4-5 for lower
+# cost. (Model IDs are exact - do not append date suffixes.)
+CLAUDE_MODEL = "claude-opus-4-8"
+
 # The prompt is deliberately EXTRACTIVE: the model must reorganise the speaker's
 # own words, never invent. This is the main lever against hallucinated / generic
 # "presentation-speak" text.
@@ -384,6 +390,104 @@ class OllamaBuilder:
             return None
 
 
+# JSON schema for the Claude structured-output call (guarantees valid layout).
+_SLIDE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string"},
+        "body": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "kind": {"type": "string", "enum": ["bullet", "header"]},
+                    "level": {"type": "integer", "enum": [0, 1]},
+                    "text": {"type": "string"},
+                },
+                "required": ["kind", "level", "text"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["title", "body"],
+    "additionalProperties": False,
+}
+
+
+def _loads_json(raw):
+    """Parse a JSON object out of a model response, tolerating ``` fences."""
+    raw = (raw or "").strip()
+    if raw.startswith("```"):
+        raw = re.sub(r"^```[a-zA-Z]*", "", raw).strip().rstrip("`").strip()
+    start, end = raw.find("{"), raw.rfind("}")
+    if start != -1 and end != -1:
+        raw = raw[start:end + 1]
+    return json.loads(raw)
+
+
+class ClaudeBuilder:
+    """Builds slides with the Claude API (online). Used when an Anthropic API
+    key is provided; otherwise the app stays on the offline Ollama model."""
+
+    def __init__(self, api_key, model=CLAUDE_MODEL):
+        self.model = model
+        self.available = False
+        self.detail = ""
+        self._client = None
+        self._warned = False
+        if not api_key:
+            self.detail = "no API key"
+            return
+        try:
+            import anthropic
+        except Exception as exc:
+            self.detail = f"anthropic SDK not importable ({exc}); pip install anthropic"
+            return
+        try:
+            self._client = anthropic.Anthropic(api_key=api_key)
+            self.available = True
+            self.detail = f"model '{model}'"
+        except Exception as exc:
+            self.detail = f"init failed ({exc})"
+
+    def _call(self, text, structured):
+        kwargs = dict(
+            model=self.model,
+            max_tokens=1024,
+            system=_SLIDE_SYSTEM_PROMPT,
+            messages=[
+                {"role": "user", "content": _FEWSHOT_USER},
+                {"role": "assistant", "content": _FEWSHOT_ASSISTANT},
+                {"role": "user", "content": text},
+            ],
+        )
+        if structured:
+            kwargs["output_config"] = {
+                "format": {"type": "json_schema", "schema": _SLIDE_SCHEMA}
+            }
+        resp = self._client.messages.create(**kwargs)
+        return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
+
+    def build(self, text):
+        if not self.available:
+            return None
+        # Prefer structured outputs; fall back to plain JSON parsing if the SDK
+        # version or model doesn't support output_config.
+        last = None
+        for structured in (True, False):
+            try:
+                layout = normalize_layout(_loads_json(self._call(text, structured)))
+                if layout:
+                    return layout
+            except Exception as exc:
+                last = exc
+        if last is not None and not self._warned:
+            self._warned = True
+            print(f"\n[slides] Claude API call failed ({last}); using fallback. "
+                  "Check ANTHROPIC_API_KEY / internet connection.")
+        return None
+
+
 _STOPWORDS = set("""a an the and or but so to of in on at for with from by as is are was were be been
 being this that these those it its i you he she they we me my your our their his her them us do does
 did have has had will would can could should may might must not no yes if then than there here what
@@ -427,29 +531,51 @@ def heuristic_layout(sentences):
 
 
 class SlideBuilder:
-    """Builds slides from speech, preferring Ollama, falling back to heuristic."""
+    """Builds slides from speech. The engine is chosen at startup:
+    Claude API if an ANTHROPIC_API_KEY is provided, otherwise the local Ollama
+    model - with a heuristic (no-AI) fallback in every case."""
 
-    def __init__(self, use_ollama=True, model=OLLAMA_MODEL, url=OLLAMA_URL):
-        self.ollama = OllamaBuilder(model, url) if use_ollama else None
-        if self.ollama and self.ollama.available:
-            self.backend = f"Ollama {self.ollama.detail}"
+    def __init__(self, api_key=None, claude_model=None,
+                 ollama_model=OLLAMA_MODEL, ollama_url=OLLAMA_URL, use_ollama=True):
+        if api_key is None:
+            api_key = os.environ.get("ANTHROPIC_API_KEY", "")
+        api_key = api_key.strip()
+        claude_model = claude_model or os.environ.get("CLAUDE_MODEL") or CLAUDE_MODEL
+
+        self.claude = ClaudeBuilder(api_key, claude_model) if api_key else None
+        # Start Ollama only when Claude is not the active engine (no key, or the
+        # key/SDK is unusable), keeping the "key => API, no key => offline" rule.
+        self.ollama = None
+        if (self.claude is None or not self.claude.available) and use_ollama:
+            self.ollama = OllamaBuilder(ollama_model, ollama_url)
+
+        if self.claude and self.claude.available:
+            self.backend = f"Claude API ({self.claude.detail})"
+        elif self.ollama and self.ollama.available:
+            extra = f"; Claude {self.claude.detail}" if self.claude else ""
+            self.backend = f"Ollama {self.ollama.detail}{extra}"
         else:
-            self.backend = "heuristic (no AI model)"
+            bits = []
+            if self.claude:
+                bits.append(f"Claude {self.claude.detail}")
             if self.ollama:
-                self.backend += f" - Ollama {self.ollama.detail}"
+                bits.append(f"Ollama {self.ollama.detail}")
+            self.backend = "heuristic (no AI model)" + (f" - {'; '.join(bits)}" if bits else "")
 
     @property
     def uses_model(self):
-        return bool(self.ollama and self.ollama.available)
+        return bool((self.claude and self.claude.available)
+                    or (self.ollama and self.ollama.available))
 
     def build(self, sentences):
         text = " ".join(s.strip() for s in sentences if s.strip()).strip()
         if not text:
             return {"title": "", "body": []}
-        if self.uses_model:
-            layout = self.ollama.build(text)
-            if layout:
-                return layout
+        for engine in (self.claude, self.ollama):
+            if engine and engine.available:
+                layout = engine.build(text)
+                if layout:
+                    return layout
         return heuristic_layout(sentences)
 
 

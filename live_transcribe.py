@@ -653,8 +653,13 @@ def setup_slides():
         return None, None
     try:
         import slides
+        try:
+            from dotenv import load_dotenv
+            load_dotenv()                 # read .env (ANTHROPIC_API_KEY, CLAUDE_MODEL)
+        except Exception:
+            pass
         design = slides.Design(DESIGN_DIR)
-        builder = slides.SlideBuilder(use_ollama=True)
+        builder = slides.SlideBuilder()   # Claude API if a key is set, else Ollama
         date_str = time.strftime("%d %B %Y")
         slide_window = slides.SlideWindow(design)            # window first ...
         slide_system = slides.SlideSystem(design, builder, date_str)
@@ -662,9 +667,8 @@ def setup_slides():
         slide_window.pump()
         print(f"\nSlides: ON   (builder: {builder.backend})")
         if not builder.uses_model:
-            print("        Tip: for AI-built slides, install Ollama in PowerShell:")
-            print("          irm https://ollama.com/install.ps1 | iex")
-            print("        then run:  ollama pull qwen2.5:3b")
+            print("        Tip: put ANTHROPIC_API_KEY in .env for the Claude API, or")
+            print("        install Ollama + run 'ollama pull qwen2.5:3b' for offline slides.")
         return slide_window, slide_system
     except Exception as exc:
         print(f"\nSlides: OFF  ({exc})")
