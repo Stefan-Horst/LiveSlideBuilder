@@ -124,10 +124,13 @@ def _wrap_tokens(tokens, font_regular, font_bold, max_width):
     return lines or [[]]
 
 
-def _draw_runs(draw, x, y, line, fill, space_w):
+def _draw_runs(draw, x, baseline, line, fill, space_w):
+    """Draw a line of (word, font) runs on a shared baseline so that mixed
+    regular and bold text line up vertically. (Top-anchoring would misalign them
+    because the regular and bold fonts have different ascent metrics.)"""
     cx = x
     for word, font in line:
-        draw.text((cx, y), word, font=font, fill=fill)
+        draw.text((cx, baseline), word, font=font, fill=fill, anchor="ls")
         cx += font.getlength(word) + space_w
 
 
@@ -168,6 +171,7 @@ def render_slide(design, layout, page_number=None, date_str=""):
     body_lh = _line_height(body_font)
     header_lh = _line_height(header_font)
     space_w = body_font.getlength(" ")
+    body_ascent = body_font.getmetrics()[0]   # baseline offset shared by all runs
 
     # indentation per bullet level: (bullet_x, text_x)
     indents = {0: (bx0, bx0 + 34), 1: (bx0 + 44, bx0 + 78)}
@@ -196,11 +200,12 @@ def render_slide(design, layout, page_number=None, date_str=""):
         # bullet glyph on the first line
         if y + body_lh > by1:
             break
-        draw.text((bullet_x, y), "•", font=body_font, fill=primary)
-        for j, line in enumerate(wrapped):
+        draw.text((bullet_x, y + body_ascent), "•", font=body_font, fill=primary,
+                  anchor="ls")
+        for line in wrapped:
             if y + body_lh > by1:
                 break
-            _draw_runs(draw, text_x, y, line, primary, space_w)
+            _draw_runs(draw, text_x, y + body_ascent, line, primary, space_w)
             y += body_lh
         y += int(body_lh * 0.15)                 # small gap between bullets
 
