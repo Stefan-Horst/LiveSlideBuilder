@@ -664,7 +664,7 @@ def setup_slides():
         if not builder.uses_model:
             print("        Tip: for AI-built slides, install Ollama in PowerShell:")
             print("          irm https://ollama.com/install.ps1 | iex")
-            print("        then run:  ollama pull llama3.2:1b")
+            print("        then run:  ollama pull qwen2.5:3b")
         return slide_window, slide_system
     except Exception as exc:
         print(f"\nSlides: OFF  ({exc})")

@@ -14,7 +14,7 @@
 
 .PARAMETER OllamaModel
     Ollama model to pull. Must match OLLAMA_MODEL in slides.py.
-    Default: llama3.2:1b
+    Default: qwen2.5:3b
 
 .PARAMETER SkipOllama
     Don't install Ollama or pull the model (the app then uses the heuristic
@@ -32,7 +32,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$OllamaModel = "llama3.2:1b",
+    [string]$OllamaModel = "qwen2.5:3b",
     [switch]$SkipOllama,
     [switch]$SkipModelPrefetch
 )

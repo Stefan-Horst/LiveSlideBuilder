@@ -18,6 +18,6 @@ Pillow
 
 # Slide layout is built by a local Ollama model. Install it in PowerShell with:
 #   irm https://ollama.com/install.ps1 | iex
-# then pull a model:  ollama pull llama3.2:1b
+# then pull a model:  ollama pull qwen2.5:3b
 # No Python package needed; the app talks to Ollama's local HTTP API. Without
 # Ollama it falls back to a heuristic (no-AI) slide builder automatically.
