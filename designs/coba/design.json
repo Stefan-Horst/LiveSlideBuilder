@@ -1,0 +1,45 @@
+{
+    "name": "coba",
+    "version": "1.0.0",
+    "description": "coba slide design",
+    "size": [1920, 1080],
+    "background_image": "coba_background.png",
+    "example_image": "coba_example.png",
+    "fonts": {
+        "title": {
+            "font": "ARIALBOLDMT.OTF",
+            "size": 36
+        },
+        "body": {
+            "font": "arialmt.ttf",
+            "size": 18
+        },
+        "header": {
+            "font": "ARIALBOLDMT.OTF",
+            "size": 24
+        },
+        "footer": {
+            "font": "arialmt.ttf",
+            "size": 12
+        }
+    },
+    "colors": {
+        "primary": [0, 46, 60],
+        "accent": [255, 215, 0]
+    },
+    "layout": {
+        "title": [50, 40, 1780, 200],
+        "body": [50, 240, 1870, 1000],
+        "footer": [50, 1040, 1870, 1060]
+    },
+    "elements": {
+        "date": {
+            "font": "footer",
+            "position": [50, 1040]
+        },
+        "page": {
+            "font": "footer",
+            "position": [1860, 1040]
+        }
+    }
+}
