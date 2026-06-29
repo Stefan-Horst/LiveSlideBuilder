@@ -8,19 +8,19 @@
     "fonts": {
         "title": {
             "font": "ARIALBOLDMT.OTF",
-            "size": 36
+            "size": 48
         },
         "body": {
             "font": "arialmt.ttf",
-            "size": 18
+            "size": 32
         },
         "header": {
             "font": "ARIALBOLDMT.OTF",
-            "size": 24
+            "size": 36
         },
         "footer": {
             "font": "arialmt.ttf",
-            "size": 12
+            "size": 18
         }
     },
     "colors": {
