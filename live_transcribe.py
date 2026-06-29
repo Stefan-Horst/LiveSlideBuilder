@@ -21,6 +21,10 @@ Pipeline
    cue is kept in complete.txt (which holds the raw recorded speech) but is left
    out of the part files. Speech before the first cue becomes part 1.
 4. Press ESC to stop.
+5. A separate window shows a live slide for the current part (title + bullet
+   points), rebuilt as you speak via a local Ollama model (heuristic fallback if
+   Ollama is unavailable). The cue resets the slide for the new part; each
+   finished part's slide is saved as a PNG next to its .txt file.
 
 Dependencies (see requirements.txt):
     pip install sounddevice vosk nltk deepmultilingualpunctuation
@@ -85,6 +89,10 @@ OUTPUT_DIR = "transcripts"
 # Saying this sentence starts a new part file. It is matched case- and
 # punctuation-insensitively, and is never written to any file.
 CUE_PHRASE = "go to the next slide"
+
+# Live visual slides: build a slide per part and show it in a window.
+SLIDES_ENABLED = True
+DESIGN_DIR = os.path.join("designs", "coba")
 
 # Key codes returned by msvcrt.getwch()
 KEY_SPACE = " "
@@ -389,10 +397,15 @@ def drain_pending_key():
         msvcrt.getwch()
 
 
-def wait_for_key(targets):
-    """Block until one of the target characters is pressed; return it."""
+def wait_for_start(slide_window=None):
+    """Block until SPACE is pressed (console or slide window). Pumps the slide
+    window so it stays responsive while waiting."""
     drain_pending_key()
     while True:
+        if slide_window is not None and not slide_window.closed:
+            if slide_window.pop_key() == "space":
+                return
+            slide_window.pump()
         if msvcrt.kbhit():
             ch = msvcrt.getwch()
             # Function/arrow keys arrive as a 2-char sequence; swallow the tail.
@@ -400,9 +413,29 @@ def wait_for_key(targets):
                 if msvcrt.kbhit():
                     msvcrt.getwch()
                 continue
-            if ch in targets:
-                return ch
+            if ch == KEY_SPACE:
+                return
         time.sleep(0.02)
+
+
+def _stop_requested(slide_window=None):
+    """True if ESC was pressed on the console or in the slide window."""
+    while msvcrt.kbhit():
+        ch = msvcrt.getwch()
+        if ch in ("\x00", "\xe0"):           # 2-char function/arrow key
+            if msvcrt.kbhit():
+                msvcrt.getwch()
+            continue
+        if ch == KEY_ESC:
+            return True
+    if slide_window is not None:
+        while True:
+            key = slide_window.pop_key()
+            if key is None:
+                break
+            if key == "esc":
+                return True
+    return False
 
 
 def show_partial(text):
@@ -411,19 +444,28 @@ def show_partial(text):
     sys.stdout.flush()
 
 
-def record_and_transcribe(sd, recognizer, device_idx, samplerate, segment, writer):
+def record_and_transcribe(sd, recognizer, device_idx, samplerate, segment, writer,
+                          slide_window=None, slide_system=None):
     """
     Stream microphone audio into Vosk until ESC is pressed. Finalized utterances
     are segmented in a background thread; each resulting sentence is either the
-    cue (-> start a new part) or written live, via `writer`, to both the
-    complete transcript and the current part file.
+    cue (-> finish the current slide, start a new part) or written live, via
+    `writer`, to the complete transcript and the current part file. As sentences
+    arrive the current part's slide is rebuilt and the window updated; when a
+    part ends its slide is saved as a PNG next to the part .txt file.
     """
     audio_q = queue.Queue()
     text_q = queue.Queue()
+    state = {"part_dirty": False}      # current part has content not yet saved
 
     def audio_callback(indata, frames, time_info, status):
         # `status` may report overflows; we ignore them and keep streaming.
         audio_q.put(bytes(indata))
+
+    def finalize_current_slide():
+        if slide_system is not None and state["part_dirty"] and writer.part_paths:
+            png_path = os.path.splitext(writer.part_paths[-1])[0] + ".png"
+            slide_system.finalize(png_path, len(writer.parts))
 
     def segmentation_worker():
         while True:
@@ -433,25 +475,42 @@ def record_and_transcribe(sd, recognizer, device_idx, samplerate, segment, write
             for sentence in segment(utterance):
                 if is_cue(sentence):
                     writer.add_cue(sentence)
+                    finalize_current_slide()        # save the finished slide
+                    state["part_dirty"] = False
+                    if slide_system is not None:
+                        slide_system.reset()         # clean slide for the new part
                 else:
                     writer.add_sentence(sentence)
+                    state["part_dirty"] = True
+                    if slide_system is not None:
+                        slide_system.update(writer.parts[-1], len(writer.parts))
 
     worker = threading.Thread(target=segmentation_worker, daemon=True)
     worker.start()
 
     last_partial = None
+    win = slide_window
     try:
         with sd.RawInputStream(
             samplerate=samplerate, blocksize=8000, device=device_idx,
             dtype="int16", channels=1, callback=audio_callback,
         ):
-            print("\n>>> Recording. Speak now. Press ESC to stop. <<<\n")
+            print("\n>>> Recording. Speak now. Press ESC (console or slide "
+                  "window) to stop. <<<\n")
             while True:
-                # Stop on ESC.
-                if msvcrt.kbhit():
-                    ch = msvcrt.getwch()
-                    if ch == KEY_ESC:
-                        break
+                # Refresh the slide window with any freshly rendered slide.
+                if win is not None:
+                    if win.closed:
+                        win = None
+                    else:
+                        img = slide_system.drain_image() if slide_system else None
+                        if img is not None:
+                            win.show(img)
+                        win.pump()
+
+                # Stop on ESC from the console or the slide window.
+                if _stop_requested(win):
+                    break
 
                 try:
                     data = audio_q.get(timeout=0.1)
@@ -488,6 +547,9 @@ def record_and_transcribe(sd, recognizer, device_idx, samplerate, segment, write
         # Let the segmentation worker finish the queue, then stop it.
         text_q.put(None)
         worker.join(timeout=60)
+
+        # Save the slide for the final part (the one with no closing cue).
+        finalize_current_slide()
 
 
 # --------------------------------------------------------------------------- #
@@ -580,6 +642,36 @@ class TranscriptWriter:
 
 
 # --------------------------------------------------------------------------- #
+# Live slides setup
+# --------------------------------------------------------------------------- #
+
+def setup_slides():
+    """Create the slide builder, background system and window. Returns
+    (slide_window, slide_system), or (None, None) if slides are disabled or
+    unavailable (recording then proceeds without slides)."""
+    if not SLIDES_ENABLED:
+        return None, None
+    try:
+        import slides
+        design = slides.Design(DESIGN_DIR)
+        builder = slides.SlideBuilder(use_ollama=True)
+        date_str = time.strftime("%d %B %Y")
+        slide_window = slides.SlideWindow(design)            # window first ...
+        slide_system = slides.SlideSystem(design, builder, date_str)
+        slide_window.show(slides.blank_slide(design, date_str))
+        slide_window.pump()
+        print(f"\nSlides: ON   (builder: {builder.backend})")
+        if not builder.uses_model:
+            print("        Tip: for AI-built slides, install Ollama in PowerShell:")
+            print("          irm https://ollama.com/install.ps1 | iex")
+            print("        then run:  ollama pull llama3.2:1b")
+        return slide_window, slide_system
+    except Exception as exc:
+        print(f"\nSlides: OFF  ({exc})")
+        return None, None
+
+
+# --------------------------------------------------------------------------- #
 # Main
 # --------------------------------------------------------------------------- #
 
@@ -609,21 +701,27 @@ def main():
     restore_punctuation = load_punctuation_model()
     segment = make_segmenter(nltk, restore_punctuation)
 
+    # --- live slides (best effort; recording still works if this fails) ---
+    slide_window, slide_system = setup_slides()
+
     # --- record ---
     writer = TranscriptWriter()
     print("\nReady.")
     print("  SPACE  = start recording")
-    print(f'  say "{CUE_PHRASE}" = start a new part file')
-    print("  ESC    = stop recording and save")
+    print(f'  say "{CUE_PHRASE}" = finish this slide, start the next part')
+    print("  ESC    = stop recording and save (console or slide window)")
     print("  Ctrl+C = stop (files written so far are kept)")
     try:
-        wait_for_key({KEY_SPACE})
+        wait_for_start(slide_window)
         recognizer = mods["KaldiRecognizer"](speech_model, samplerate)
-        record_and_transcribe(sd, recognizer, device_idx, samplerate, segment, writer)
+        record_and_transcribe(sd, recognizer, device_idx, samplerate, segment,
+                              writer, slide_window, slide_system)
     except KeyboardInterrupt:
         print("\nInterrupted.")
     finally:
         writer.close()
+        if slide_system is not None:
+            slide_system.stop()          # flush the final part's slide PNG
 
     # --- summary ---
     if writer.sentence_count == 0:
@@ -632,6 +730,8 @@ def main():
             os.rmdir(writer.session_dir)  # remove the (empty) session folder
         except OSError:
             pass
+        if slide_window is not None:
+            slide_window.close()
         return
 
     print(f"\nCaptured {writer.sentence_count} sentence(s) in "
@@ -642,6 +742,12 @@ def main():
             print(f"    {sentence}")
     print(f"\nComplete transcript: {os.path.abspath(writer.complete_path)}")
     print(f"Session folder:      {os.path.abspath(writer.session_dir)}")
+
+    # Keep the slide window open so the final slide can be reviewed.
+    if slide_window is not None and not slide_window.closed:
+        slide_window.show(slide_system.current_image())
+        print("\n(Close the slide window to exit.)")
+        slide_window.mainloop()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,621 @@
+"""
+Slide generation for the live transcriber.
+
+Pieces
+------
+* Design        - loads designs/<name>/design.json + assets (background, fonts,
+                  colors, bounding boxes, footer elements).
+* render_slide  - turns a SlideLayout (title + body items) into a 1920x1080
+                  PIL image, respecting the design's bounding boxes.
+* SlideBuilder  - turns the accumulated speech of a part into a SlideLayout,
+                  using a local Ollama model (offline) with a heuristic fallback.
+* SlideWindow   - a Tkinter window (main thread) that displays the slide,
+                  scaled to fit the screen.
+* SlideSystem   - a background worker that rebuilds the current part's slide as
+                  speech arrives (coalesced), hands rendered images to the
+                  window, saves the finished slide to PNG, and resets per part.
+
+Text model used for the body items (also what the model is asked to emit):
+
+    layout = {
+        "title": "Concise slide title",
+        "body": [
+            {"kind": "header", "text": "A sub-header"},
+            {"kind": "bullet", "level": 0, "text": "A point with **bold** words"},
+            {"kind": "bullet", "level": 1, "text": "A sub-point"},
+            ...
+        ],
+    }
+"""
+
+import os
+import re
+import json
+import queue
+import threading
+import urllib.request
+
+from PIL import Image, ImageDraw, ImageFont
+
+
+# --------------------------------------------------------------------------- #
+# Design
+# --------------------------------------------------------------------------- #
+
+class Design:
+    """Loads a slide design folder (design.json + referenced assets)."""
+
+    def __init__(self, design_dir):
+        self.dir = design_dir
+        with open(os.path.join(design_dir, "design.json"), encoding="utf-8") as f:
+            spec = json.load(f)
+        self.spec = spec
+
+        self.size = tuple(spec["size"])                      # (1920, 1080)
+        self.colors = {k: tuple(v) for k, v in spec["colors"].items()}
+        self.layout = {k: tuple(v) for k, v in spec["layout"].items()}
+        self.elements = spec.get("elements", {})
+
+        self.background = Image.open(
+            os.path.join(design_dir, spec["background_image"])
+        ).convert("RGB")
+        if self.background.size != self.size:
+            self.background = self.background.resize(self.size)
+
+        # Font roles from the spec (title / body / header / footer).
+        self._font_specs = spec["fonts"]
+        self.fonts = {
+            role: self._load_font(fs["font"], fs["size"])
+            for role, fs in self._font_specs.items()
+        }
+        # A bold variant of the body font, for inline **bold** emphasis. We reuse
+        # the title/header (bold) font file at the body size.
+        bold_file = spec["fonts"]["header"]["font"]
+        self.body_bold = self._load_font(bold_file, self._font_specs["body"]["size"])
+
+    def _load_font(self, filename, size):
+        return ImageFont.truetype(os.path.join(self.dir, filename), size)
+
+    def color(self, name, default=(0, 0, 0)):
+        return self.colors.get(name, default)
+
+
+# --------------------------------------------------------------------------- #
+# Text layout helpers (word wrapping, inline bold)
+# --------------------------------------------------------------------------- #
+
+def _line_height(font, factor=1.18):
+    ascent, descent = font.getmetrics()
+    return int((ascent + descent) * factor)
+
+
+def _tokenize_bold(text):
+    """Split text into (word, is_bold) tokens, honouring **markdown** bold."""
+    tokens = []
+    bold = False
+    for chunk in re.split(r"(\*\*)", text):
+        if chunk == "**":
+            bold = not bold
+            continue
+        for word in chunk.split():
+            tokens.append((word, bold))
+    return tokens
+
+
+def _wrap_tokens(tokens, font_regular, font_bold, max_width):
+    """Greedy word-wrap. Returns a list of lines; each line is a list of
+    (word, font) runs."""
+    lines = []
+    current = []
+    current_w = 0
+    space_w = font_regular.getlength(" ")
+    for word, bold in tokens:
+        font = font_bold if bold else font_regular
+        word_w = font.getlength(word)
+        extra = word_w + (space_w if current else 0)
+        if current and current_w + extra > max_width:
+            lines.append(current)
+            current, current_w = [], 0
+            extra = word_w
+        current.append((word, font))
+        current_w += extra
+    if current:
+        lines.append(current)
+    return lines or [[]]
+
+
+def _draw_runs(draw, x, y, line, fill, space_w):
+    cx = x
+    for word, font in line:
+        draw.text((cx, y), word, font=font, fill=fill)
+        cx += font.getlength(word) + space_w
+
+
+def _wrap_plain(text, font, max_width):
+    """Wrap plain (non-bold) text; returns list of strings."""
+    lines = _wrap_tokens(_tokenize_bold(text), font, font, max_width)
+    return [" ".join(word for word, _ in line) for line in lines]
+
+
+# --------------------------------------------------------------------------- #
+# Rendering
+# --------------------------------------------------------------------------- #
+
+def render_slide(design, layout, page_number=None, date_str=""):
+    """Render a SlideLayout onto a copy of the design background."""
+    img = design.background.copy()
+    draw = ImageDraw.Draw(img)
+
+    primary = design.color("primary")
+    accent = design.color("accent")
+
+    # ---- title -----------------------------------------------------------
+    tx0, ty0, tx1, ty1 = design.layout["title"]
+    title_font = design.fonts["title"]
+    title_lh = _line_height(title_font)
+    y = ty0
+    for line in _wrap_plain(layout.get("title", ""), title_font, tx1 - tx0):
+        if y + title_lh > ty1 + title_lh:       # allow slight overflow of 1 line
+            break
+        draw.text((tx0, y), line, font=title_font, fill=primary)
+        y += title_lh
+
+    # ---- body ------------------------------------------------------------
+    bx0, by0, bx1, by1 = design.layout["body"]
+    body_font = design.fonts["body"]
+    body_bold = design.body_bold
+    header_font = design.fonts["header"]
+    body_lh = _line_height(body_font)
+    header_lh = _line_height(header_font)
+    space_w = body_font.getlength(" ")
+
+    # indentation per bullet level: (bullet_x, text_x)
+    indents = {0: (bx0, bx0 + 34), 1: (bx0 + 44, bx0 + 78)}
+
+    y = by0
+    for i, item in enumerate(layout.get("body", [])):
+        kind = item.get("kind", "bullet")
+        text = item.get("text", "").strip()
+        if not text:
+            continue
+
+        if kind == "header":
+            if i > 0:
+                y += int(body_lh * 0.4)          # spacing above a sub-header
+            for line in _wrap_plain(text, header_font, bx1 - bx0):
+                if y + header_lh > by1:
+                    return _finish(img, draw, design, page_number, date_str)
+                draw.text((bx0, y), line, font=header_font, fill=accent)
+                y += header_lh
+            continue
+
+        # bullet
+        level = 1 if item.get("level", 0) else 0
+        bullet_x, text_x = indents[level]
+        wrapped = _wrap_tokens(_tokenize_bold(text), body_font, body_bold, bx1 - text_x)
+        # bullet glyph on the first line
+        if y + body_lh > by1:
+            break
+        draw.text((bullet_x, y), "•", font=body_font, fill=primary)
+        for j, line in enumerate(wrapped):
+            if y + body_lh > by1:
+                break
+            _draw_runs(draw, text_x, y, line, primary, space_w)
+            y += body_lh
+        y += int(body_lh * 0.15)                 # small gap between bullets
+
+    return _finish(img, draw, design, page_number, date_str)
+
+
+def _finish(img, draw, design, page_number, date_str):
+    """Draw footer elements (date + page number)."""
+    footer_color = design.color("primary")
+    elements = design.elements
+    if date_str and "date" in elements:
+        el = elements["date"]
+        font = design.fonts[el["font"]]
+        draw.text(tuple(el["position"]), date_str, font=font, fill=footer_color, anchor="la")
+    if page_number is not None and "page" in elements:
+        el = elements["page"]
+        font = design.fonts[el["font"]]
+        draw.text(tuple(el["position"]), str(page_number), font=font,
+                  fill=footer_color, anchor="ra")
+    return img
+
+
+def blank_slide(design, date_str=""):
+    """A clean slide (background only) for the start of a new part."""
+    return render_slide(design, {"title": "", "body": []}, page_number=None, date_str=date_str)
+
+
+# --------------------------------------------------------------------------- #
+# Slide builder: speech text -> SlideLayout (Ollama, with heuristic fallback)
+# --------------------------------------------------------------------------- #
+
+OLLAMA_URL = "http://localhost:11434"
+# Preferred Ollama model. If it is not pulled, the first available model is used.
+OLLAMA_MODEL = "llama3.2:1b"
+
+_SLIDE_SYSTEM_PROMPT = (
+    "You turn a transcript of someone speaking into a single, concise "
+    "presentation slide. Respond with ONLY a JSON object of the form:\n"
+    '{"title": "...", "body": [{"kind": "header"|"bullet", "level": 0, "text": "..."}]}\n'
+    "Rules:\n"
+    "- title: a short headline (max ~8 words) capturing the topic.\n"
+    '- body: 2 to 6 items. Use "bullet" for points and an occasional "header" '
+    "to group related bullets.\n"
+    "- Use level 1 for a sub-point under the previous bullet, otherwise level 0.\n"
+    "- Split long or multi-idea sentences into several short bullets or "
+    "sub-bullets instead of one long bullet.\n"
+    "- Emphasise the 1-3 most important words per bullet by wrapping them in "
+    "**double asterisks**.\n"
+    "- Keep the speaker's own language. Summarise; never invent facts."
+)
+
+
+def _http_get_json(url, timeout=3):
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def _http_post_json(url, payload, timeout=120):
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=data,
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def normalize_layout(layout):
+    """Coerce a model's JSON into a valid SlideLayout, or return None."""
+    if not isinstance(layout, dict):
+        return None
+    title = str(layout.get("title", "")).strip()
+    raw = layout.get("body")
+    if not isinstance(raw, list):
+        raw = layout.get("points") or layout.get("bullets") or []
+    body = []
+    for it in raw if isinstance(raw, list) else []:
+        if isinstance(it, str):
+            text = it.strip()
+            if text:
+                body.append({"kind": "bullet", "level": 0, "text": text})
+        elif isinstance(it, dict):
+            text = str(it.get("text") or it.get("content") or "").strip()
+            if not text:
+                continue
+            kind = "header" if str(it.get("kind", "bullet")).lower() == "header" else "bullet"
+            level = 1 if str(it.get("level", 0)) in ("1", "true", "True") else 0
+            body.append({"kind": kind, "level": level, "text": text})
+    if not title and not body:
+        return None
+    return {"title": title, "body": body}
+
+
+class OllamaBuilder:
+    """Builds slides with a local Ollama model. Offline once a model is pulled."""
+
+    def __init__(self, model=OLLAMA_MODEL, url=OLLAMA_URL, timeout=120):
+        self.url = url.rstrip("/")
+        self.model = model
+        self.timeout = timeout
+        self.available = False
+        self.detail = ""
+        self._detect()
+
+    def _detect(self):
+        try:
+            tags = _http_get_json(self.url + "/api/tags", timeout=3)
+        except Exception as exc:
+            self.detail = f"not reachable at {self.url} ({exc})"
+            return
+        names = [m.get("name", "") for m in tags.get("models", [])]
+        if not names:
+            self.detail = "running but no models pulled (try: ollama pull llama3.2:1b)"
+            return
+        if self.model in names:
+            chosen = self.model
+        else:                                   # same family, else first model
+            fam = self.model.split(":")[0]
+            chosen = next((n for n in names if n.split(":")[0] == fam), names[0])
+        self.model = chosen
+        self.available = True
+        self.detail = f"model '{chosen}'"
+
+    def build(self, text):
+        if not self.available:
+            return None
+        payload = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": _SLIDE_SYSTEM_PROMPT},
+                {"role": "user", "content": text},
+            ],
+            "stream": False,
+            "format": "json",
+            "options": {"temperature": 0.2},
+        }
+        try:
+            resp = _http_post_json(self.url + "/api/chat", payload, timeout=self.timeout)
+            content = resp.get("message", {}).get("content", "")
+            return normalize_layout(json.loads(content))
+        except Exception:
+            return None
+
+
+_STOPWORDS = set("""a an the and or but so to of in on at for with from by as is are was were be been
+being this that these those it its i you he she they we me my your our their his her them us do does
+did have has had will would can could should may might must not no yes if then than there here what
+which who whom whose when where why how about into over under again further once also just very our""".split())
+
+
+def _keywords(text, n=4):
+    freq = {}
+    for w in re.findall(r"[A-Za-z][A-Za-z'-]+", text.lower()):
+        if len(w) > 2 and w not in _STOPWORDS:
+            freq[w] = freq.get(w, 0) + 1
+    return sorted(freq, key=lambda w: (-freq[w], w))[:n]
+
+
+def heuristic_layout(sentences):
+    """Build a simple slide without any model (instant, offline fallback)."""
+    sentences = [s.strip() for s in sentences if s.strip()]
+    if not sentences:
+        return {"title": "", "body": []}
+    text = " ".join(sentences)
+
+    kws = _keywords(text, 4)
+    if len(kws) >= 2:
+        title = " ".join(w.capitalize() for w in kws)
+    else:
+        title = " ".join(re.sub(r"[.!?]+$", "", sentences[0]).split()[:8])
+
+    body = []
+    for s in sentences:
+        clean = re.sub(r"\s+", " ", s).strip()
+        if len(clean.split()) > 18:
+            parts = [p.strip(" ,.;") for p in
+                     re.split(r",| and | but | which | because | so ", clean)
+                     if p.strip(" ,.;")]
+            if len(parts) > 1:
+                body.append({"kind": "bullet", "level": 0, "text": parts[0]})
+                body.extend({"kind": "bullet", "level": 1, "text": p} for p in parts[1:])
+                continue
+        body.append({"kind": "bullet", "level": 0, "text": clean})
+    return {"title": title, "body": body}
+
+
+class SlideBuilder:
+    """Builds slides from speech, preferring Ollama, falling back to heuristic."""
+
+    def __init__(self, use_ollama=True, model=OLLAMA_MODEL, url=OLLAMA_URL):
+        self.ollama = OllamaBuilder(model, url) if use_ollama else None
+        if self.ollama and self.ollama.available:
+            self.backend = f"Ollama {self.ollama.detail}"
+        else:
+            self.backend = "heuristic (no AI model)"
+            if self.ollama:
+                self.backend += f" - Ollama {self.ollama.detail}"
+
+    @property
+    def uses_model(self):
+        return bool(self.ollama and self.ollama.available)
+
+    def build(self, sentences):
+        text = " ".join(s.strip() for s in sentences if s.strip()).strip()
+        if not text:
+            return {"title": "", "body": []}
+        if self.uses_model:
+            layout = self.ollama.build(text)
+            if layout:
+                return layout
+        return heuristic_layout(sentences)
+
+
+# --------------------------------------------------------------------------- #
+# Slide window (Tkinter, main thread only)
+# --------------------------------------------------------------------------- #
+
+class SlideWindow:
+    """A window that displays the current slide image, scaled to fit."""
+
+    def __init__(self, design, max_w=1280, max_h=720, title="Live Slide"):
+        import tkinter as tk
+        from PIL import ImageTk
+        self._tk = tk
+        self._imagetk = ImageTk
+
+        w, h = design.size
+        scale = min(max_w / w, max_h / h, 1.0)
+        self.size = (int(w * scale), int(h * scale))
+
+        self.root = tk.Tk()
+        self.root.title(title)
+        self.root.configure(bg="white")
+        self.label = tk.Label(self.root, bg="white")
+        self.label.pack()
+        self._photo = None
+        self._closed = False
+        self._keys = queue.Queue()
+        self.root.bind("<space>", lambda e: self._keys.put("space"))
+        self.root.bind("<Escape>", lambda e: self._keys.put("esc"))
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def show(self, pil_image):
+        if self._closed:
+            return
+        self._photo = self._imagetk.PhotoImage(pil_image.resize(self.size))
+        self.label.configure(image=self._photo)
+
+    def pump(self):
+        if self._closed:
+            return
+        try:
+            self.root.update_idletasks()
+            self.root.update()
+        except self._tk.TclError:
+            self._closed = True
+
+    def pop_key(self):
+        try:
+            return self._keys.get_nowait()
+        except queue.Empty:
+            return None
+
+    def _on_close(self):
+        self._closed = True
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
+
+    @property
+    def closed(self):
+        return self._closed
+
+    def mainloop(self):
+        if not self._closed:
+            try:
+                self.root.mainloop()
+            except Exception:
+                pass
+
+    def close(self):
+        self._on_close()
+
+
+# --------------------------------------------------------------------------- #
+# Slide system: background build/render worker + per-part save/reset
+# --------------------------------------------------------------------------- #
+
+class SlideSystem:
+    """Rebuilds the current part's slide as speech arrives (coalesced), hands
+    rendered images to the window queue, and saves finished slides to PNG."""
+
+    def __init__(self, design, builder, date_str):
+        self.design = design
+        self.builder = builder
+        self.date_str = date_str
+        self._gui_q = queue.Queue()
+        self._event_q = queue.Queue()
+        self._lock = threading.Lock()
+        self._text = []
+        self._page = 1
+        self._version = 0
+        self._last_built = 0
+        blank = blank_slide(design, date_str)
+        self._current = blank
+        self._gui_q.put(blank)
+        self._worker = threading.Thread(target=self._run, daemon=True)
+        self._worker.start()
+
+    # ---- producer API (called from the segmentation-worker thread) ----
+    def update(self, sentences, page):
+        with self._lock:
+            self._text = list(sentences)
+            self._page = page
+            self._version += 1
+
+    def finalize(self, png_path, page):
+        self._event_q.put(("finalize", png_path, page))
+
+    def reset(self):
+        self._event_q.put(("reset",))
+
+    def stop(self):
+        self._event_q.put(("stop",))
+        self._worker.join(timeout=180)
+
+    # ---- consumer API (called from the main thread) ----
+    def drain_image(self):
+        """Return the most recent rendered image, or None if nothing new."""
+        img = None
+        try:
+            while True:
+                img = self._gui_q.get_nowait()
+        except queue.Empty:
+            pass
+        return img
+
+    def current_image(self):
+        """The most recently rendered slide image."""
+        return self._current
+
+    # ---- worker ----
+    def _render(self, text, page):
+        if not text:
+            return blank_slide(self.design, self.date_str)
+        layout = self.builder.build(text)
+        return render_slide(self.design, layout, page_number=page, date_str=self.date_str)
+
+    def _run(self):
+        while True:
+            try:
+                ev = self._event_q.get(timeout=0.05)
+            except queue.Empty:
+                ev = None
+
+            if ev is not None:
+                if ev[0] == "stop":
+                    break
+                if ev[0] == "reset":
+                    with self._lock:
+                        self._text = []
+                        self._version += 1
+                        self._last_built = self._version
+                    self._current = blank_slide(self.design, self.date_str)
+                    self._gui_q.put(self._current)
+                    continue
+                if ev[0] == "finalize":
+                    _, png_path, page = ev
+                    with self._lock:
+                        text = list(self._text)
+                        self._last_built = self._version
+                    img = self._render(text, page)
+                    self._current = img
+                    self._gui_q.put(img)
+                    try:
+                        img.save(png_path)
+                    except Exception as exc:
+                        print(f"\n[slides] could not save {png_path}: {exc}")
+                    continue
+
+            with self._lock:
+                ver = self._version
+                text = list(self._text)
+                page = self._page
+            if ver != self._last_built:
+                self._last_built = ver
+                img = self._render(text, page)
+                self._current = img
+                self._gui_q.put(img)
+
+
+# --------------------------------------------------------------------------- #
+# Self-test: render a sample slide
+# --------------------------------------------------------------------------- #
+
+if __name__ == "__main__":
+    import sys
+
+    design = Design(os.path.join("designs", "coba"))
+    sample = {
+        "title": "Quarterly Engineering Update and Roadmap",
+        "body": [
+            {"kind": "header", "text": "Highlights"},
+            {"kind": "bullet", "level": 0,
+             "text": "We **shipped** the new authentication service to production."},
+            {"kind": "bullet", "level": 1,
+             "text": "Latency dropped by **40 percent** after the rollout."},
+            {"kind": "bullet", "level": 0,
+             "text": "Customer onboarding is now fully automated end to end."},
+            {"kind": "header", "text": "Next Steps"},
+            {"kind": "bullet", "level": 0,
+             "text": "Finalize the **data migration** plan for the legacy system."},
+            {"kind": "bullet", "level": 0,
+             "text": "Begin **load testing** ahead of the public launch in March."},
+        ],
+    }
+    out = sys.argv[1] if len(sys.argv) > 1 else "sample_slide.png"
+    render_slide(design, sample, page_number=3, date_str="29 June 2026").save(out)
+    print("wrote", out)
