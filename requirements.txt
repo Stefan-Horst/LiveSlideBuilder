@@ -1,0 +1,13 @@
+# Speech-to-text (offline, streaming, no LLM)
+vosk
+
+# Microphone capture
+sounddevice
+
+# Sentence splitting
+nltk
+
+# Punctuation restoration (token-classification model, not a generative LLM).
+# Pulls in transformers + torch on first install. Comment this out if you only
+# want pause-based segmentation; the program falls back automatically.
+deepmultilingualpunctuation
