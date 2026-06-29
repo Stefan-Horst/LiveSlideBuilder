@@ -1,7 +1,8 @@
 # Live Microphone Transcriber
 
 Records from the microphone, transcribes speech to text **live and offline**,
-groups the text into sentences, and saves them to a `.txt` file.
+groups the text into sentences, and saves them to `.txt` files **as you speak**.
+You can split the transcript into parts with your voice by saying a cue phrase.
 
 ## How it works
 
@@ -34,11 +35,38 @@ python live_transcribe.py
 ```
 
 - **SPACE** — start recording (the live partial transcription is shown)
-- **ESC** — stop recording, segment, and save
-- **Ctrl+C** — quit without saving
+- **ESC** — stop recording
+- **Ctrl+C** — stop early (files written so far are kept)
+- say **"go to the next slide"** — start a new part file
 
-The result is written to `transcripts/transcript_YYYYMMDD_HHMMSS.txt`, one
-sentence per line.
+Each completed sentence is appended to disk immediately (and flushed), so the
+files grow live while you talk.
+
+## Output files
+
+Each run creates its own session folder:
+
+```
+transcripts/
+  20260629_153000/
+    complete.txt   # the whole transcript, one sentence per line
+    part01.txt     # speech before the first cue
+    part02.txt     # speech after the 1st "go to the next slide"
+    part03.txt     # speech after the 2nd cue ...
+```
+
+- **complete.txt** holds the full raw transcript in one piece, **including**
+  the cue sentences (it represents the raw recorded speech).
+- **partNN.txt** files hold the speech split at each cue, **without** the cue
+  sentences.
+
+## Voice-controlled splitting
+
+Saying **"go to the next slide"** starts a new part file. Detection is
+case- and punctuation-insensitive, but the phrase must be its **own sentence**
+— pause briefly before and after it so the recognizer treats it as a separate
+utterance. Anything spoken before the first cue goes into `part01.txt`. Change
+the phrase via the `CUE_PHRASE` constant near the top of `live_transcribe.py`.
 
 ## Microphone selection
 
