@@ -207,7 +207,7 @@ def render_slide(design, layout, page_number=None, date_str=""):
                 break
             _draw_runs(draw, text_x, y + body_ascent, line, primary, space_w)
             y += body_lh
-        y += int(body_lh * 0.15)                 # small gap between bullets
+        y += int(body_lh * 0.2)                 # small gap between bullets
 
     return _finish(img, draw, design, page_number, date_str)
 
@@ -296,6 +296,19 @@ _FEWSHOT_ASSISTANT = json.dumps({
 })
 
 
+def build_system_prompt(language_name=None):
+    """The slide system prompt, optionally pinned to an output language so the
+    title and bullets come out in the speaker's language. This reinforces rule 3
+    ("reuse the speaker's wording") and overrides the English few-shot example -
+    important for smaller models."""
+    if not language_name:
+        return _SLIDE_SYSTEM_PROMPT
+    return (_SLIDE_SYSTEM_PROMPT +
+            f"\n7. Write the title and every bullet in {language_name} - the "
+            "language the speaker uses - regardless of the language of these "
+            "instructions or the example above.")
+
+
 def _http_get_json(url, timeout=3):
     with urllib.request.urlopen(url, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))
@@ -338,10 +351,11 @@ def normalize_layout(layout):
 class OllamaBuilder:
     """Builds slides with a local Ollama model. Offline once a model is pulled."""
 
-    def __init__(self, model=OLLAMA_MODEL, url=OLLAMA_URL, timeout=120):
+    def __init__(self, model=OLLAMA_MODEL, url=OLLAMA_URL, timeout=120, system_prompt=None):
         self.url = url.rstrip("/")
         self.model = model
         self.timeout = timeout
+        self.system_prompt = system_prompt or _SLIDE_SYSTEM_PROMPT
         self.available = False
         self.detail = ""
         self._detect()
@@ -371,7 +385,7 @@ class OllamaBuilder:
         payload = {
             "model": self.model,
             "messages": [
-                {"role": "system", "content": _SLIDE_SYSTEM_PROMPT},
+                {"role": "system", "content": self.system_prompt},
                 {"role": "user", "content": _FEWSHOT_USER},
                 {"role": "assistant", "content": _FEWSHOT_ASSISTANT},
                 {"role": "user", "content": text},
@@ -429,8 +443,9 @@ class ClaudeBuilder:
     """Builds slides with the Claude API (online). Used when an Anthropic API
     key is provided; otherwise the app stays on the offline Ollama model."""
 
-    def __init__(self, api_key, model=CLAUDE_MODEL):
+    def __init__(self, api_key, model=CLAUDE_MODEL, system_prompt=None):
         self.model = model
+        self.system_prompt = system_prompt or _SLIDE_SYSTEM_PROMPT
         self.available = False
         self.detail = ""
         self._client = None
@@ -454,7 +469,7 @@ class ClaudeBuilder:
         kwargs = dict(
             model=self.model,
             max_tokens=1024,
-            system=_SLIDE_SYSTEM_PROMPT,
+            system=self.system_prompt,
             messages=[
                 {"role": "user", "content": _FEWSHOT_USER},
                 {"role": "assistant", "content": _FEWSHOT_ASSISTANT},
@@ -536,18 +551,21 @@ class SlideBuilder:
     model - with a heuristic (no-AI) fallback in every case."""
 
     def __init__(self, api_key=None, claude_model=None,
-                 ollama_model=OLLAMA_MODEL, ollama_url=OLLAMA_URL, use_ollama=True):
+                 ollama_model=OLLAMA_MODEL, ollama_url=OLLAMA_URL, use_ollama=True,
+                 language=None):
         if api_key is None:
             api_key = os.environ.get("ANTHROPIC_API_KEY", "")
         api_key = api_key.strip()
         claude_model = claude_model or os.environ.get("CLAUDE_MODEL") or CLAUDE_MODEL
+        system_prompt = build_system_prompt(language)
 
-        self.claude = ClaudeBuilder(api_key, claude_model) if api_key else None
+        self.claude = (ClaudeBuilder(api_key, claude_model, system_prompt=system_prompt)
+                       if api_key else None)
         # Start Ollama only when Claude is not the active engine (no key, or the
         # key/SDK is unusable), keeping the "key => API, no key => offline" rule.
         self.ollama = None
         if (self.claude is None or not self.claude.available) and use_ollama:
-            self.ollama = OllamaBuilder(ollama_model, ollama_url)
+            self.ollama = OllamaBuilder(ollama_model, ollama_url, system_prompt=system_prompt)
 
         if self.claude and self.claude.available:
             self.backend = f"Claude API ({self.claude.detail})"

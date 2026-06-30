@@ -154,10 +154,10 @@ if ($SkipModelPrefetch) {
     Write-Step "Pre-downloading offline models"
     Write-Note "Skipped (-SkipModelPrefetch). They will download on first run."
 } else {
-    Write-Step "Pre-downloading offline models (Vosk, punctuation, nltk)"
-    Write-Host "  First time this fetches ~2 GB and can take several minutes..."
+    Write-Step "Pre-downloading offline models (Vosk EN+DE, punctuation, nltk)"
+    Write-Host "  First time this fetches a couple of GB (much more if VOSK_QUALITY=quality)..."
     $prefetch = 'import live_transcribe as lt, nltk; ' +
-                'print("  - vosk speech model"); lt.ensure_vosk_model(); ' +
+                'print("  - vosk speech models (EN+DE, quality=" + lt.VOSK_QUALITY + ")"); lt.ensure_all_vosk_models(); ' +
                 'print("  - nltk punkt"); lt.ensure_nltk_data(nltk); ' +
                 'print("  - punctuation model"); lt.load_punctuation_model(); ' +
                 'print("  done")'

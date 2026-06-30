@@ -69,6 +69,42 @@ python -m venv .venv
 Each completed sentence is appended to disk immediately (and flushed), so the
 files grow live while you talk.
 
+## Language (English / German)
+
+Set `LANGUAGE` in `.env` to `en` (default) or `de`:
+
+```
+LANGUAGE=de
+```
+
+This switches the whole pipeline:
+
+- **Speech-to-text** — the Vosk model for the language + quality (see below),
+  auto-downloaded on first run after you change it.
+- **Sentence splitting** — nltk uses the right language.
+- **Cue phrase** — `"go to the next slide"` / `"spring zur nächsten folie"`.
+- **Slides** — the model is told to write the title and bullets in that language.
+
+### Speech-to-text quality
+
+`VOSK_QUALITY` in `.env` picks the Vosk model per language:
+
+| | `performance` (default) | `quality` |
+|---|---|---|
+| English | `vosk-model-en-us-0.22-lgraph` (~128 MB) | `vosk-model-en-us-0.22` (~1.8 GB) |
+| German | `vosk-model-small-de-0.15` (~45 MB) | `vosk-model-de-0.21` (~1.9 GB) |
+
+`performance` is fast and low-latency (the right fit for this real-time app);
+`quality` is more accurate but heavier — bigger download, more RAM, slower on
+CPU, so the live text trails speech more. `setup.ps1` pre-fetches the *active*
+quality for both languages; switching `VOSK_QUALITY` later downloads its model on
+the next run.
+
+The punctuation model and the Arial fonts already cover both languages. To add a
+language, change a cue, or swap a model, edit the `LANGUAGES` table near the top
+of `live_transcribe.py`. Note the no-AI **heuristic fallback is English-tuned**,
+so for German prefer the Claude API or an Ollama model.
+
 ## Output files
 
 Each run creates its own session folder:
@@ -92,11 +128,13 @@ transcripts/
 
 ## Voice-controlled splitting
 
-Saying **"go to the next slide"** starts a new part file. Detection is
-case- and punctuation-insensitive, but the phrase must be its **own sentence**
-— pause briefly before and after it so the recognizer treats it as a separate
-utterance. Anything spoken before the first cue goes into `part01.txt`. Change
-the phrase via the `CUE_PHRASE` constant near the top of `live_transcribe.py`.
+Saying the cue — **"go to the next slide"** (English) or **"spring zur
+nächsten folie"** (German) — starts a new part file. Detection is case- and
+punctuation-insensitive, but the phrase must be its **own sentence** — pause
+briefly before and after it so the recognizer treats it as a separate utterance.
+Anything spoken before the first cue goes into `part01.txt`. The cue follows the
+`LANGUAGE` setting; change either phrase in the `LANGUAGES` table near the top of
+`live_transcribe.py`.
 
 ## Live slides
 

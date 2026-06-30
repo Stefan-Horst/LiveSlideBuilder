@@ -56,8 +56,56 @@ except ImportError:
 # Configuration
 # --------------------------------------------------------------------------- #
 
-# Offline Vosk speech-to-text model (small English model, ~40 MB).
-VOSK_MODEL_NAME = "vosk-model-small-en-us-0.15"
+# Load .env early so LANGUAGE / ANTHROPIC_API_KEY / CLAUDE_MODEL are available
+# before the constants below (and the slide builder) are resolved.
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except Exception:
+    pass
+
+# Spoken language. Set LANGUAGE in .env to "en" (English) or "de" (German). Each
+# entry selects the Vosk speech-to-text models, the nltk sentence-splitting
+# language, the cue phrase, and the language the slides are written in.
+#
+# Each language has two Vosk models, chosen with VOSK_QUALITY in .env:
+#   "performance" -> smaller, faster, lower latency (default)
+#   "quality"     -> large model, more accurate but slower + a ~2 GB download
+LANGUAGES = {
+    "en": {
+        "name": "English",
+        "nltk": "english",
+        "cue": "go to the next slide",
+        "vosk_models": {
+            "performance": "vosk-model-en-us-0.22-lgraph",   # ~128 MB
+            "quality": "vosk-model-en-us-0.22",              # ~1.8 GB
+        },
+    },
+    "de": {
+        "name": "German",
+        "nltk": "german",
+        "cue": "spring zur nächsten folie",
+        "vosk_models": {
+            "performance": "vosk-model-small-de-0.15",       # ~45 MB
+            "quality": "vosk-model-de-0.21",                 # ~1.9 GB
+        },
+    },
+}
+LANGUAGE = os.environ.get("LANGUAGE", "en").strip().lower()
+if LANGUAGE not in LANGUAGES:
+    LANGUAGE = "en"
+_LANG = LANGUAGES[LANGUAGE]
+LANGUAGE_NAME = _LANG["name"]
+NLTK_LANGUAGE = _LANG["nltk"]
+
+# Speech-to-text model quality: "performance" (default) or "quality".
+VOSK_QUALITY = os.environ.get("VOSK_QUALITY", "performance").strip().lower()
+if VOSK_QUALITY not in ("performance", "quality"):
+    VOSK_QUALITY = "performance"
+
+# Offline Vosk speech-to-text model (auto-downloaded on first run for the
+# selected language + quality).
+VOSK_MODEL_NAME = _LANG["vosk_models"][VOSK_QUALITY]
 VOSK_MODEL_URL = f"https://alphacephei.com/vosk/models/{VOSK_MODEL_NAME}.zip"
 
 # Punctuation-restoration model (Hugging Face id).
@@ -86,9 +134,10 @@ BUILTIN_KEYWORDS = (
 #   <OUTPUT_DIR>/<timestamp>/complete.txt  +  part01.txt, part02.txt, ...
 OUTPUT_DIR = "transcripts"
 
-# Saying this sentence starts a new part file. It is matched case- and
-# punctuation-insensitively, and is never written to any file.
-CUE_PHRASE = "go to the next slide"
+# Saying this sentence starts a new part file (language-specific - set in the
+# LANGUAGES table above). Matched case- and punctuation-insensitively, and is
+# never written to any file.
+CUE_PHRASE = _LANG["cue"]
 
 # Live visual slides: build a slide per part and show it in a window.
 SLIDES_ENABLED = True
@@ -208,24 +257,29 @@ def _download_progress(count, block_size, total_size):
         sys.stdout.flush()
 
 
-def ensure_vosk_model():
-    """Download + unzip the Vosk model if it is not already present."""
-    if os.path.isdir("models/" + VOSK_MODEL_NAME):
-        return "models/" + VOSK_MODEL_NAME
+def ensure_vosk_model(model_name=None):
+    """Download + unzip a Vosk model into ./models/ if not already present.
+    Defaults to the model for the selected LANGUAGE."""
+    model_name = model_name or VOSK_MODEL_NAME
+    target = os.path.join("models", model_name)
+    if os.path.isdir(target):
+        return target
 
-    print(f"Vosk model '{VOSK_MODEL_NAME}' not found. Downloading (~40 MB)...")
-    zip_path = VOSK_MODEL_NAME + ".zip"
+    url = f"https://alphacephei.com/vosk/models/{model_name}.zip"
+    print(f"Vosk model '{model_name}' not found. Downloading...")
+    zip_path = model_name + ".zip"
     try:
-        urllib.request.urlretrieve(VOSK_MODEL_URL, zip_path, _download_progress)
+        urllib.request.urlretrieve(url, zip_path, _download_progress)
         sys.stdout.write("\n")
         print("  extracting...")
+        os.makedirs("models", exist_ok=True)
         with zipfile.ZipFile(zip_path) as zf:
-            zf.extractall(".")
+            zf.extractall("models")
     except (urllib.error.URLError, OSError) as exc:
         print(f"\nERROR: could not download the Vosk model ({exc}).")
         print("       Check your internet connection, or download it manually from:")
-        print(f"       {VOSK_MODEL_URL}")
-        print(f"       and unzip it next to this script as ./models/{VOSK_MODEL_NAME}/")
+        print(f"       {url}")
+        print(f"       and unzip it as ./models/{model_name}/")
         sys.exit(1)
     finally:
         if os.path.exists(zip_path):
@@ -234,10 +288,21 @@ def ensure_vosk_model():
             except OSError:
                 pass
 
-    if not os.path.isdir("models/" + VOSK_MODEL_NAME):
+    if not os.path.isdir(target):
         print("ERROR: Vosk model did not extract to the expected folder.")
         sys.exit(1)
-    return "models/" + VOSK_MODEL_NAME
+    return target
+
+
+def ensure_all_vosk_models():
+    """Download the active-quality (VOSK_QUALITY) Vosk model for every configured
+    language, so a later LANGUAGE switch needs no download. Switching VOSK_QUALITY
+    later downloads its model on demand. A single failure is non-fatal."""
+    for code, cfg in LANGUAGES.items():
+        try:
+            ensure_vosk_model(cfg["vosk_models"][VOSK_QUALITY])
+        except SystemExit:
+            print(f"  (could not download the {code} Vosk model; skipping)")
 
 
 def ensure_nltk_data(nltk):
@@ -334,7 +399,7 @@ def load_punctuation_model():
 # Segmentation
 # --------------------------------------------------------------------------- #
 
-def make_segmenter(nltk, restore_punctuation):
+def make_segmenter(nltk, restore_punctuation, language="english"):
     """
     Build a function utterance_text -> [sentence, sentence, ...].
 
@@ -358,7 +423,7 @@ def make_segmenter(nltk, restore_punctuation):
             restored = text
 
         try:
-            sentences = sent_tokenize(restored)
+            sentences = sent_tokenize(restored, language=language)
         except Exception:
             # Last-resort split if tokenizer data is missing.
             import re
@@ -653,13 +718,8 @@ def setup_slides():
         return None, None
     try:
         import slides
-        try:
-            from dotenv import load_dotenv
-            load_dotenv()                 # read .env (ANTHROPIC_API_KEY, CLAUDE_MODEL)
-        except Exception:
-            pass
         design = slides.Design(DESIGN_DIR)
-        builder = slides.SlideBuilder()   # Claude API if a key is set, else Ollama
+        builder = slides.SlideBuilder(language=LANGUAGE_NAME)  # API key, else Ollama
         date_str = time.strftime("%d %B %Y")
         slide_window = slides.SlideWindow(design)            # window first ...
         slide_system = slides.SlideSystem(design, builder, date_str)
@@ -683,6 +743,8 @@ def main():
     print("=" * 70)
     print(" Live microphone -> text -> sentence segmentation")
     print("=" * 70)
+    print(f"Language: {LANGUAGE_NAME}  |  STT quality: {VOSK_QUALITY} "
+          f"({VOSK_MODEL_NAME})  (change LANGUAGE / VOSK_QUALITY in .env)")
 
     mods = load_dependencies()
     sd = mods["sd"]
@@ -703,7 +765,7 @@ def main():
     speech_model = mods["Model"](model_path)
     ensure_nltk_data(nltk)
     restore_punctuation = load_punctuation_model()
-    segment = make_segmenter(nltk, restore_punctuation)
+    segment = make_segmenter(nltk, restore_punctuation, NLTK_LANGUAGE)
 
     # --- live slides (best effort; recording still works if this fails) ---
     slide_window, slide_system = setup_slides()
