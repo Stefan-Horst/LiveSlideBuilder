@@ -61,13 +61,18 @@ python -m venv .venv
 .\.venv\Scripts\python.exe live_transcribe.py
 ```
 
-- **SPACE** — start recording (the live partial transcription is shown)
-- **ESC** — stop recording
+- **SPACE** — start recording; **press again while recording to pause, once more to resume**
+- **ESC** — stop recording and save
 - **Ctrl+C** — stop early (files written so far are kept)
-- say **"go to the next slide"** — start a new part file
+- say **"go to the next slide"** — finish this slide, start a new part file
 
 Each completed sentence is appended to disk immediately (and flushed), so the
 files grow live while you talk.
+
+**Pause/resume** lets you talk *off-slide* without stopping the recording: press
+SPACE to pause — audio captured while paused is discarded, so it never reaches
+the transcript or the slides (speech *up to* the pause is kept) — and press SPACE
+again to resume. Works from the console or the slide window.
 
 ## Language (English / German)
 

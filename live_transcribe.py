@@ -488,8 +488,10 @@ def wait_for_start(slide_window=None):
         time.sleep(0.02)
 
 
-def _stop_requested(slide_window=None):
-    """True if ESC was pressed on the console or in the slide window."""
+def _poll_key(slide_window=None):
+    """Return 'esc', 'space', or None from the console or the slide window. If
+    both are pending, 'esc' wins."""
+    keys = set()
     while msvcrt.kbhit():
         ch = msvcrt.getwch()
         if ch in ("\x00", "\xe0"):           # 2-char function/arrow key
@@ -497,15 +499,21 @@ def _stop_requested(slide_window=None):
                 msvcrt.getwch()
             continue
         if ch == KEY_ESC:
-            return True
+            keys.add("esc")
+        elif ch == KEY_SPACE:
+            keys.add("space")
     if slide_window is not None:
         while True:
             key = slide_window.pop_key()
             if key is None:
                 break
-            if key == "esc":
-                return True
-    return False
+            if key in ("esc", "space"):
+                keys.add(key)
+    if "esc" in keys:
+        return "esc"
+    if "space" in keys:
+        return "space"
+    return None
 
 
 def show_partial(text):
@@ -559,14 +567,15 @@ def record_and_transcribe(sd, recognizer, device_idx, samplerate, segment, write
     worker.start()
 
     last_partial = None
+    paused = False
     win = slide_window
     try:
         with sd.RawInputStream(
             samplerate=samplerate, blocksize=8000, device=device_idx,
             dtype="int16", channels=1, callback=audio_callback,
         ):
-            print("\n>>> Recording. Speak now. Press ESC (console or slide "
-                  "window) to stop. <<<\n")
+            print("\n>>> Recording. Speak now.  SPACE = pause/resume,  "
+                  "ESC = stop. <<<\n")
             while True:
                 # Refresh the slide window with any freshly rendered slide.
                 if win is not None:
@@ -578,14 +587,42 @@ def record_and_transcribe(sd, recognizer, device_idx, samplerate, segment, write
                             win.show(img)
                         win.pump()
 
-                # Stop on ESC from the console or the slide window.
-                if _stop_requested(win):
+                # ESC = stop; SPACE = pause/resume (console or slide window).
+                key = _poll_key(win)
+                if key == "esc":
                     break
+                if key == "space":
+                    paused = not paused
+                    if paused:
+                        # Keep the speech said up to the pause, then ignore audio
+                        # until SPACE is pressed again.
+                        while not audio_q.empty():
+                            if recognizer.AcceptWaveform(audio_q.get()):
+                                t = json.loads(recognizer.Result()).get("text", "").strip()
+                                if t:
+                                    text_q.put(t)
+                        flush = json.loads(recognizer.FinalResult()).get("text", "").strip()
+                        if flush:
+                            text_q.put(flush)
+                        last_partial = None
+                        sys.stdout.write("\r" + " " * 79 + "\r")
+                        print("[paused]  SPACE = resume,  ESC = stop")
+                    else:
+                        # Resume: drop whatever was captured while paused.
+                        try:
+                            while True:
+                                audio_q.get_nowait()
+                        except queue.Empty:
+                            pass
+                        print("[recording resumed]")
 
                 try:
                     data = audio_q.get(timeout=0.1)
                 except queue.Empty:
                     continue
+
+                if paused:
+                    continue          # discard audio captured while paused
 
                 if recognizer.AcceptWaveform(data):
                     result = json.loads(recognizer.Result())
@@ -604,15 +641,17 @@ def record_and_transcribe(sd, recognizer, device_idx, samplerate, segment, write
         sys.stdout.flush()
 
         # Process whatever audio is still buffered, then flush the recognizer.
+        # (Skip if paused - that audio was meant to be ignored.)
         while not audio_q.empty():
             data = audio_q.get()
-            if recognizer.AcceptWaveform(data):
+            if not paused and recognizer.AcceptWaveform(data):
                 text = json.loads(recognizer.Result()).get("text", "").strip()
                 if text:
                     text_q.put(text)
-        final_text = json.loads(recognizer.FinalResult()).get("text", "").strip()
-        if final_text:
-            text_q.put(final_text)
+        if not paused:
+            final_text = json.loads(recognizer.FinalResult()).get("text", "").strip()
+            if final_text:
+                text_q.put(final_text)
 
         # Let the segmentation worker finish the queue, then stop it.
         text_q.put(None)
@@ -778,7 +817,7 @@ def main():
     # --- record ---
     writer = TranscriptWriter()
     print("\nReady.")
-    print("  SPACE  = start recording")
+    print("  SPACE  = start recording  (and pause / resume while recording)")
     print(f'  say "{CUE_PHRASE}" = finish this slide, start the next part')
     print("  ESC    = stop recording and save (console or slide window)")
     print("  Ctrl+C = stop (files written so far are kept)")
