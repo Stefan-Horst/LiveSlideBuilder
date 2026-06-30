@@ -448,8 +448,13 @@ _CUE_NORMALIZED = _normalize(CUE_PHRASE)
 
 
 def is_cue(sentence):
-    """True if a segmented sentence is exactly the part-splitting cue phrase."""
-    return _normalize(sentence) == _CUE_NORMALIZED
+    """True if the part-splitting cue phrase appears in a segmented sentence.
+
+    Matched as a whole phrase on word boundaries (not necessarily the entire
+    sentence), so a stray word the recognizer adds before or after the cue - e.g.
+    "einen spring zur nächsten folie" - still triggers a new part."""
+    norm = f" {_normalize(sentence)} "
+    return f" {_CUE_NORMALIZED} " in norm
 
 
 # --------------------------------------------------------------------------- #
