@@ -1,5 +1,5 @@
 """
-Slide generation for the live transcriber.
+Slide generation for the Live Slide Builder app.
 
 Pieces
 ------

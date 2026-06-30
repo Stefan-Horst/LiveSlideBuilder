@@ -1,17 +1,18 @@
-# Live Microphone Transcriber
+# Live Slide Builder
 
-Records from the microphone, transcribes speech to text **live and offline**,
-groups the text into sentences, and saves them to `.txt` files **as you speak**.
-You can split the transcript into parts with your voice by saying a cue phrase,
-and a **live slide** for each part is built from your speech and shown in a
-window (then saved as a PNG).
+Turns live microphone speech into presentation **slides**. While you talk, the
+app transcribes **offline**, splits the text into sentences, and builds a slide
+for each part of your talk — shown live in a separate window and saved as a PNG.
+Split your talk into parts by **voice** (a cue phrase) and switch the spoken
+**language** (English / German). The full transcript is saved too (`complete.txt`
+plus per-part `.txt`).
 
 ## How it works
 
 | Step | Library | Notes |
 |------|---------|-------|
 | Audio capture | `sounddevice` | First external mic (by name), else default mic |
-| Speech-to-text | `vosk` | Offline, streaming, **no LLM**; downloads a ~40 MB model on first run |
+| Speech-to-text | `vosk` | Offline, streaming, **no LLM**; downloads a model on first run (size depends on language/quality) |
 | Punctuation restore | `deepmultilingualpunctuation` | Token-classification model; downloads on first run |
 | Sentence split | `nltk` | `punkt` tokenizer, downloaded on first run |
 | Slide layout | Claude API *or* Ollama (local) | Claude API if `ANTHROPIC_API_KEY` is in `.env`, else local Ollama; heuristic fallback |
@@ -58,7 +59,7 @@ python -m venv .venv
 ## Usage
 
 ```powershell
-.\.venv\Scripts\python.exe live_transcribe.py
+.\.venv\Scripts\python.exe live_slide_builder.py
 ```
 
 - **SPACE** — start recording; **press again while recording to pause, once more to resume**
@@ -107,7 +108,7 @@ the next run.
 
 The punctuation model and the Arial fonts already cover both languages. To add a
 language, change a cue, or swap a model, edit the `LANGUAGES` table near the top
-of `live_transcribe.py`. Note the no-AI **heuristic fallback is English-tuned**,
+of `live_slide_builder.py`. Note the no-AI **heuristic fallback is English-tuned**,
 so for German prefer the Claude API or an Ollama model.
 
 ## Output files
@@ -139,7 +140,7 @@ punctuation-insensitive, but the phrase must be its **own sentence** — pause
 briefly before and after it so the recognizer treats it as a separate utterance.
 Anything spoken before the first cue goes into `part01.txt`. The cue follows the
 `LANGUAGE` setting; change either phrase in the `LANGUAGES` table near the top of
-`live_transcribe.py`.
+`live_slide_builder.py`.
 
 ## Live slides
 
@@ -201,7 +202,7 @@ generic text — but a larger model follows that instruction more reliably.
 **heuristic** builder (keyword title + one bullet per sentence, long points
 split) so slides still work — just with cruder titles/structure. The heuristic
 also covers transient Claude/Ollama failures. Set `SLIDES_ENABLED = False` in
-`live_transcribe.py` to turn slides off entirely.
+`live_slide_builder.py` to turn slides off entirely.
 
 Tips:
 - Keep the **console focused** (or the slide window) for SPACE/ESC — both accept
@@ -215,4 +216,4 @@ Tips:
 webcam, brand names, ...). The first match wins. If none match, the Windows
 default input device is used. If there is no input device at all, the program
 prints an error and exits. Edit `EXTERNAL_KEYWORDS` / `BUILTIN_KEYWORDS` near
-the top of `live_transcribe.py` to tune this for your hardware.
+the top of `live_slide_builder.py` to tune this for your hardware.

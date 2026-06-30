@@ -3,7 +3,7 @@
     One-shot setup for the Live Slide Builder app.
 
 .DESCRIPTION
-    Installs everything needed to run live_transcribe.py:
+    Installs everything needed to run live_slide_builder.py:
       1. Creates a Python virtual environment (.venv)
       2. Installs the Python dependencies from requirements.txt
       3. Installs Ollama (if missing) and pulls the slide model
@@ -156,7 +156,7 @@ if ($SkipModelPrefetch) {
 } else {
     Write-Step "Pre-downloading offline models (Vosk EN+DE, punctuation, nltk)"
     Write-Host "  First time this fetches a couple of GB (much more if VOSK_QUALITY=quality)..."
-    $prefetch = 'import live_transcribe as lt, nltk; ' +
+    $prefetch = 'import live_slide_builder as lt, nltk; ' +
                 'print("  - vosk speech models (EN+DE, quality=" + lt.VOSK_QUALITY + ")"); lt.ensure_all_vosk_models(); ' +
                 'print("  - nltk punkt"); lt.ensure_nltk_data(nltk); ' +
                 'print("  - punctuation model"); lt.load_punctuation_model(); ' +
@@ -175,7 +175,7 @@ if ($SkipModelPrefetch) {
 Write-Step "Setup complete"
 Write-Host ""
 Write-Host "Run the app with:" -ForegroundColor White
-Write-Host "    .\.venv\Scripts\python.exe live_transcribe.py" -ForegroundColor Green
+Write-Host "    .\.venv\Scripts\python.exe live_slide_builder.py" -ForegroundColor Green
 Write-Host ""
 Write-Host "Then press SPACE to start, say `"go to the next slide`" to split parts," -ForegroundColor White
 Write-Host "and press ESC to stop. Slides appear in a separate window." -ForegroundColor White
