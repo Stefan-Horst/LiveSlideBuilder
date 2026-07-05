@@ -150,6 +150,7 @@ DESIGN_DIR = os.path.join("designs", "coba")
 # Key codes returned by msvcrt.getwch()
 KEY_SPACE = " "
 KEY_ESC = "\x1b"
+KEY_ENTER = "\r"
 
 
 # --------------------------------------------------------------------------- #
@@ -493,8 +494,8 @@ def wait_for_start(slide_window=None):
 
 
 def _poll_key(slide_window=None):
-    """Return 'esc', 'space', or None from the console or the slide window. If
-    both are pending, 'esc' wins."""
+    """Return 'esc', 'enter', 'space', or None from the console or the slide
+    window. If several are pending, priority is esc > enter > space."""
     keys = set()
     while msvcrt.kbhit():
         ch = msvcrt.getwch()
@@ -506,15 +507,19 @@ def _poll_key(slide_window=None):
             keys.add("esc")
         elif ch == KEY_SPACE:
             keys.add("space")
+        elif ch in (KEY_ENTER, "\n"):
+            keys.add("enter")
     if slide_window is not None:
         while True:
             key = slide_window.pop_key()
             if key is None:
                 break
-            if key in ("esc", "space"):
+            if key in ("esc", "space", "enter"):
                 keys.add(key)
     if "esc" in keys:
         return "esc"
+    if "enter" in keys:
+        return "enter"
     if "space" in keys:
         return "space"
     return None
@@ -539,6 +544,7 @@ def record_and_transcribe(sd, recognizer, device_idx, samplerate, segment, write
     audio_q = queue.Queue()
     text_q = queue.Queue()
     state = {"part_dirty": False}      # current part has content not yet saved
+    advance = object()                 # sentinel on text_q -> start a new part
 
     def audio_callback(indata, frames, time_info, status):
         # `status` may report overflows; we ignore them and keep streaming.
@@ -549,18 +555,32 @@ def record_and_transcribe(sd, recognizer, device_idx, samplerate, segment, write
             png_path = os.path.splitext(writer.part_paths[-1])[0] + ".png"
             slide_system.finalize(png_path, len(writer.parts))
 
+    def advance_part(cue=None):
+        """Finish the current part and start the next one. `cue` is the spoken
+        cue text (kept in complete.txt only), or None for the ENTER button."""
+        if cue is not None:
+            writer.add_cue(cue)
+        else:
+            writer.next_part()                  # button press: no text, just split
+        finalize_current_slide()                # save the finished part's slide
+        state["part_dirty"] = False
+        if slide_system is not None:
+            slide_system.reset()                # clean slide for the new part
+
     def segmentation_worker():
+        # Processes text_q in order: utterances, the `advance` sentinel (ENTER),
+        # and None (stop). Routing ENTER through the queue keeps it ordered with
+        # the speech that preceded it - exactly like the spoken cue.
         while True:
-            utterance = text_q.get()
-            if utterance is None:
+            item = text_q.get()
+            if item is None:
                 break
-            for sentence in segment(utterance):
-                if is_cue(sentence):
-                    writer.add_cue(sentence)
-                    finalize_current_slide()        # save the finished slide
-                    state["part_dirty"] = False
-                    if slide_system is not None:
-                        slide_system.reset()         # clean slide for the new part
+            if item is advance:                 # ENTER pressed
+                advance_part()
+                continue
+            for sentence in segment(item):
+                if is_cue(sentence):            # spoken cue
+                    advance_part(cue=sentence)
                 else:
                     writer.add_sentence(sentence)
                     state["part_dirty"] = True
@@ -578,8 +598,8 @@ def record_and_transcribe(sd, recognizer, device_idx, samplerate, segment, write
             samplerate=samplerate, blocksize=8000, device=device_idx,
             dtype="int16", channels=1, callback=audio_callback,
         ):
-            print("\n>>> Recording. Speak now.  SPACE = pause/resume,  "
-                  "ESC = stop. <<<\n")
+            print("\n>>> Recording. Speak now.  ENTER = next slide,  "
+                  "SPACE = pause/resume,  ESC = stop. <<<\n")
             while True:
                 # Refresh the slide window with any freshly rendered slide.
                 if win is not None:
@@ -619,6 +639,23 @@ def record_and_transcribe(sd, recognizer, device_idx, samplerate, segment, write
                         except queue.Empty:
                             pass
                         print("[recording resumed]")
+
+                if key == "enter":
+                    if not paused:
+                        # Keep speech said up to now in the CURRENT part, then
+                        # advance (the sentinel is ordered after that speech).
+                        while not audio_q.empty():
+                            if recognizer.AcceptWaveform(audio_q.get()):
+                                t = json.loads(recognizer.Result()).get("text", "").strip()
+                                if t:
+                                    text_q.put(t)
+                        flush = json.loads(recognizer.FinalResult()).get("text", "").strip()
+                        if flush:
+                            text_q.put(flush)
+                        last_partial = None
+                        sys.stdout.write("\r" + " " * 79 + "\r")
+                    text_q.put(advance)
+                    print("[next part]")
 
                 try:
                     data = audio_q.get(timeout=0.1)
@@ -744,6 +781,12 @@ class TranscriptWriter:
             self._pending_new_part = True
             self.sentence_count += 1
 
+    def next_part(self):
+        """Advance to a new part without writing any text - the button-triggered
+        (ENTER) equivalent of the spoken cue."""
+        with self._lock:
+            self._pending_new_part = True
+
     def close(self):
         with self._lock:
             if self._complete_file is not None:
@@ -821,8 +864,9 @@ def main():
     # --- record ---
     writer = TranscriptWriter()
     print("\nReady.")
-    print("  SPACE  = start recording  (and pause / resume while recording)")
-    print(f'  say "{CUE_PHRASE}" = finish this slide, start the next part')
+    print("  SPACE  = start recording  (then pause / resume)")
+    print("  ENTER  = next slide / part")
+    print(f'  say "{CUE_PHRASE}" = next slide / part, by voice')
     print("  ESC    = stop recording and save (console or slide window)")
     print("  Ctrl+C = stop (files written so far are kept)")
     try:

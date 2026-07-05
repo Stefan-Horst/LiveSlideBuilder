@@ -624,6 +624,7 @@ class SlideWindow:
         self._keys = queue.Queue()
         self.root.bind("<space>", lambda e: self._keys.put("space"))
         self.root.bind("<Escape>", lambda e: self._keys.put("esc"))
+        self.root.bind("<Return>", lambda e: self._keys.put("enter"))
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def show(self, pil_image):

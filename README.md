@@ -63,9 +63,10 @@ python -m venv .venv
 ```
 
 - **SPACE** — start recording; **press again while recording to pause, once more to resume**
+- **ENTER** — go to the next slide / part
+- say **"go to the next slide"** (the cue phrase) — the same, by voice
 - **ESC** — stop recording and save
 - **Ctrl+C** — stop early (files written so far are kept)
-- say **"go to the next slide"** — finish this slide, start a new part file
 
 Each completed sentence is appended to disk immediately (and flushed), so the
 files grow live while you talk.
@@ -132,15 +133,18 @@ transcripts/
 - **partNN.txt** files hold the speech split at each cue, **without** the cue
   sentences.
 
-## Voice-controlled splitting
+## Splitting into parts
 
-Saying the cue — **"go to the next slide"** (English) or **"spring zur
-nächsten folie"** (German) — starts a new part file. Detection is case- and
-punctuation-insensitive, but the phrase must be its **own sentence** — pause
-briefly before and after it so the recognizer treats it as a separate utterance.
-Anything spoken before the first cue goes into `part01.txt`. The cue follows the
-`LANGUAGE` setting; change either phrase in the `LANGUAGES` table near the top of
-`live_slide_builder.py`.
+Advance to the next part (and its slide) either by **pressing ENTER** or by
+**saying the cue phrase** — **"go to the next slide"** (English) or **"spring zur
+nächsten folie"** (German). Either way, speech you said just before you advance
+stays in the part you're leaving; anything before the first split goes into
+`part01.txt`.
+
+The spoken cue is detected case- and punctuation-insensitively but must be its
+**own sentence** — pause briefly before and after it so the recognizer treats it
+as a separate utterance. The cue follows the `LANGUAGE` setting; change either
+phrase in the `LANGUAGES` table near the top of `live_slide_builder.py`.
 
 ## Live slides
 
