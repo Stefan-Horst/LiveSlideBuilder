@@ -292,7 +292,7 @@ def ensure_vosk_model(model_name=None):
         os.makedirs("models", exist_ok=True)
         with zipfile.ZipFile(zip_path) as zf:
             zf.extractall("models")
-    except (urllib.error.URLError, OSError) as exc:
+    except OSError as exc:
         print(f"\nERROR: could not download the Vosk model ({exc}).")
         print("       Check your internet connection, or download it manually from:")
         print(f"       {url}")
@@ -416,7 +416,7 @@ def load_punctuation_model():
 # Segmentation
 # --------------------------------------------------------------------------- #
 
-def make_segmenter(nltk, restore_punctuation, language="english"):
+def make_segmenter(restore_punctuation, language="english"):
     """
     Build a function utterance_text -> [sentence, sentence, ...].
 
@@ -868,7 +868,7 @@ def main():
     speech_model = mods["Model"](model_path)
     ensure_nltk_data(nltk)
     restore_punctuation = load_punctuation_model()
-    segment = make_segmenter(nltk, restore_punctuation, NLTK_LANGUAGE)
+    segment = make_segmenter(restore_punctuation, NLTK_LANGUAGE)
 
     # --- live slides (best effort; recording still works if this fails) ---
     slide_window, slide_system = setup_slides()

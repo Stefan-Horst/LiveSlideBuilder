@@ -7,8 +7,8 @@ Pieces
                   colors, bounding boxes, footer elements).
 * render_slide  - turns a SlideLayout (title + body items) into a 1920x1080
                   PIL image, respecting the design's bounding boxes.
-* SlideBuilder  - turns the accumulated speech of a part into a SlideLayout,
-                  using a local Ollama model (offline) with a heuristic fallback.
+* SlideBuilder  - turns the accumulated speech of a part into a SlideLayout, using
+                  Claude or a local Ollama model (offline) with a heuristic fallback.
 * SlideWindow   - a Tkinter window (main thread) that displays the slide,
                   scaled to fit the screen.
 * SlideSystem   - a background worker that rebuilds the current part's slide as
@@ -51,7 +51,7 @@ class Design:
             spec = json.load(f)
         self.spec = spec
 
-        self.size = tuple(spec["size"])                      # (1920, 1080)
+        self.size = tuple(spec["size"])
         self.colors = {k: tuple(v) for k, v in spec["colors"].items()}
         self.layout = {k: tuple(v) for k, v in spec["layout"].items()}
         self.elements = spec.get("elements", {})
@@ -144,7 +144,7 @@ def _wrap_plain(text, font, max_width):
 # Rendering
 # --------------------------------------------------------------------------- #
 
-def render_slide(design, layout, page_number=None, date_str=""):
+def render_slide(design, layout, page_number=1, date_str=""):
     """Render a SlideLayout onto a copy of the design background."""
     img = design.background.copy()
     draw = ImageDraw.Draw(img)
@@ -220,7 +220,7 @@ def _finish(img, draw, design, page_number, date_str):
         el = elements["date"]
         font = design.fonts[el["font"]]
         draw.text(tuple(el["position"]), date_str, font=font, fill=footer_color, anchor="la")
-    if page_number is not None and "page" in elements:
+    if page_number and "page" in elements:
         el = elements["page"]
         font = design.fonts[el["font"]]
         draw.text(tuple(el["position"]), str(page_number), font=font,
@@ -230,7 +230,7 @@ def _finish(img, draw, design, page_number, date_str):
 
 def blank_slide(design, date_str=""):
     """A clean slide (background only) for the start of a new part."""
-    return render_slide(design, {"title": "", "body": []}, page_number=None, date_str=date_str)
+    return render_slide(design, {"title": "", "body": []}, page_number=1, date_str=date_str)
 
 
 # --------------------------------------------------------------------------- #
@@ -466,16 +466,16 @@ class ClaudeBuilder:
             self.detail = f"init failed ({exc})"
 
     def _call(self, text, structured):
-        kwargs = dict(
-            model=self.model,
-            max_tokens=1024,
-            system=self.system_prompt,
-            messages=[
+        kwargs = {
+            "model": self.model,
+            "max_tokens": 1024,
+            "system": self.system_prompt,
+            "messages": [
                 {"role": "user", "content": _FEWSHOT_USER},
                 {"role": "assistant", "content": _FEWSHOT_ASSISTANT},
                 {"role": "user", "content": text},
             ],
-        )
+        }
         if structured:
             kwargs["output_config"] = {
                 "format": {"type": "json_schema", "schema": _SLIDE_SCHEMA}
