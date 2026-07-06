@@ -17,6 +17,7 @@ if _ROOT not in sys.path:
 
 os.environ["LANGUAGE"] = "en"
 os.environ["VOSK_QUALITY"] = "performance"
+os.environ["DESIGN"] = "example"
 os.environ["ANTHROPIC_API_KEY"] = ""
 
 import pytest

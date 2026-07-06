@@ -30,8 +30,8 @@ Pipeline
    slide is saved as a PNG next to its .txt file.
 5. Press ESC to stop and save.
 
-Spoken language (English / German), speech-to-text model quality, the cue phrase
-and the slide engine are configured in .env - see README.md.
+Spoken language (English / German), speech-to-text model quality, the slide
+design, the cue phrase and the slide engine are configured in .env - see README.md.
 
 Dependencies: see requirements.txt (install everything with setup.ps1). The Vosk
 model, the punctuation model and the nltk data download automatically on first run.
@@ -157,7 +157,10 @@ CUE_PHRASE = _LANG["cue"]
 
 # Live visual slides: build a slide per part and show it in a window.
 SLIDES_ENABLED = True
-DESIGN_DIR = os.path.join("designs", "example")
+# Slide design: the folder under designs/ to use. Set DESIGN in .env to switch
+# between designs (each folder needs a design.json plus its assets).
+DESIGN_NAME = (os.environ.get("DESIGN") or "example").strip() or "example"
+DESIGN_DIR = os.path.join("designs", DESIGN_NAME)
 
 # Key codes returned by msvcrt.getwch()
 KEY_SPACE = " "
@@ -828,7 +831,7 @@ def setup_slides():
         slide_system = slides.SlideSystem(design, builder, date_str)
         slide_window.show(slides.blank_slide(design, date_str))
         slide_window.pump()
-        print(f"\nSlides: ON   (builder: {builder.backend})")
+        print(f"\nSlides: ON   (design: {DESIGN_NAME}, builder: {builder.backend})")
         if not builder.uses_model:
             print("        Tip: put ANTHROPIC_API_KEY in .env for the Claude API, or")
             print("        install Ollama + run 'ollama pull qwen2.5:3b' for offline slides.")

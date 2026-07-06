@@ -1,6 +1,6 @@
 # Live Slide Builder
 
-Turns live microphone speech into presentation **slides**. While you talk, the
+Turns live microphone speech into presentation **slides** based on specified designs. While you talk, the
 app transcribes **offline**, splits the text into sentences, and builds a slide
 for each part of your talk — shown live in a separate window and saved as a PNG.
 Split your talk into parts by **voice** (a cue phrase) and switch the spoken
@@ -151,11 +151,13 @@ phrase in the `LANGUAGES` table near the top of `live_slide_builder.py`.
 While recording, a window shows a slide for the **current part**, rebuilt as you
 speak (coalesced to the latest text). Each slide has a **title** and a **body**
 of bullet points (with sub-bullets / sub-headers / inline **bold**), rendered
-onto the design in `designs/example/` and laid out inside that design's bounding
-boxes, with the date and part number in the footer. Saying the cue **resets the
-slide** for the new part; when a part ends (cue or stop) its slide is saved as
-`partNN.png` next to `partNN.txt`. `complete.txt`/`partNN.txt` are still written
-exactly as before.
+onto a **slide design** and laid out inside that design's bounding boxes, with
+the date and part number in the footer. A design is a folder under `designs/`
+(with a `design.json` and its assets); choose which one with `DESIGN` in `.env`
+(default `example`), so you can keep several designs and switch between them.
+Saying the cue **resets the slide** for the new part; when a part ends (cue or
+stop) its slide is saved as `partNN.png` next to `partNN.txt`.
+`complete.txt`/`partNN.txt` are still written exactly as before.
 
 ### Slide model: Claude API (online) or Ollama (offline)
 
