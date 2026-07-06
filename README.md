@@ -167,12 +167,13 @@ The slide layout is built by a language model, chosen at **program start**.
 
 ```
 ANTHROPIC_API_KEY=sk-ant-...
-# optional, default is claude-opus-4-8:
-# CLAUDE_MODEL=claude-sonnet-4-6
+CLAUDE_MODEL=claude-opus-4-8
 ```
 
-It's an online, paid API. `claude-opus-4-8` is the most capable; set
-`CLAUDE_MODEL` to `claude-sonnet-4-6` or `claude-haiku-4-5` for lower cost.
+It's an online, paid API. **Both** `ANTHROPIC_API_KEY` and `CLAUDE_MODEL` must be
+set to use it (the model is configured only in `.env`, never hardcoded).
+`claude-opus-4-8` is the most capable; set `CLAUDE_MODEL` to `claude-sonnet-4-6`
+or `claude-haiku-4-5` for lower cost.
 Because slides rebuild on every sentence, a recording makes many small calls —
 cost adds up, so choose the model accordingly. Install deps with
 `pip install -r requirements.txt` (adds `anthropic` + `python-dotenv`).

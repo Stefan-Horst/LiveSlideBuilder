@@ -245,11 +245,10 @@ OLLAMA_URL = "http://localhost:11434"
 #     qwen2.5:7b    best,  ~30-50 s   (laggy for live, fine for the final slide)
 OLLAMA_MODEL = "qwen2.5:3b"
 
-# Claude API model, used when an ANTHROPIC_API_KEY is provided (online, higher
-# quality). The reference default is the most capable Opus model; set
-# CLAUDE_MODEL in .env to e.g. claude-sonnet-4-6 or claude-haiku-4-5 for lower
-# cost. (Model IDs are exact - do not append date suffixes.)
-CLAUDE_MODEL = "claude-opus-4-8"
+# The Claude API model is configured ONLY in .env (CLAUDE_MODEL) - no concrete
+# model is hardcoded here. Claude is used when both ANTHROPIC_API_KEY and
+# CLAUDE_MODEL are set; e.g. CLAUDE_MODEL=claude-opus-4-8 (most capable),
+# claude-sonnet-4-6 or claude-haiku-4-5 (cheaper). Model IDs are exact.
 
 # The prompt is deliberately EXTRACTIVE: the model must reorganise the speaker's
 # own words, never invent. This is the main lever against hallucinated / generic
@@ -443,8 +442,8 @@ class ClaudeBuilder:
     """Builds slides with the Claude API (online). Used when an Anthropic API
     key is provided; otherwise the app stays on the offline Ollama model."""
 
-    def __init__(self, api_key, model=CLAUDE_MODEL, system_prompt=None):
-        self.model = model
+    def __init__(self, api_key, model=None, system_prompt=None):
+        self.model = (model or "").strip()
         self.system_prompt = system_prompt or _SLIDE_SYSTEM_PROMPT
         self.available = False
         self.detail = ""
@@ -452,6 +451,9 @@ class ClaudeBuilder:
         self._warned = False
         if not api_key:
             self.detail = "no API key"
+            return
+        if not self.model:
+            self.detail = "no CLAUDE_MODEL set in .env"
             return
         try:
             import anthropic
@@ -461,7 +463,7 @@ class ClaudeBuilder:
         try:
             self._client = anthropic.Anthropic(api_key=api_key)
             self.available = True
-            self.detail = f"model '{model}'"
+            self.detail = f"model '{self.model}'"
         except Exception as exc:
             self.detail = f"init failed ({exc})"
 
@@ -556,7 +558,7 @@ class SlideBuilder:
         if api_key is None:
             api_key = os.environ.get("ANTHROPIC_API_KEY", "")
         api_key = api_key.strip()
-        claude_model = claude_model or os.environ.get("CLAUDE_MODEL") or CLAUDE_MODEL
+        claude_model = claude_model or os.environ.get("CLAUDE_MODEL", "")
         system_prompt = build_system_prompt(language)
 
         self.claude = (ClaudeBuilder(api_key, claude_model, system_prompt=system_prompt)

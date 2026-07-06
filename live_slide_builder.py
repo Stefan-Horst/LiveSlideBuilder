@@ -19,7 +19,7 @@ Pipeline
    restores punctuation (`deepmultilingualpunctuation`) and splits it into
    sentences (`nltk`). Every finished sentence is appended to disk live:
      - the complete transcript:  transcripts/<timestamp>/complete.txt
-     - the current part file:     transcripts/<timestamp>/partNN.txt
+     - the current part file:    transcripts/<timestamp>/partNN.txt
    Saying the cue phrase (e.g. "go to the next slide") starts a new part. The cue
    stays in complete.txt (the raw speech) but is left out of the part files;
    speech before the first cue becomes part 1.
@@ -46,7 +46,6 @@ import queue
 import threading
 import zipfile
 import urllib.request
-import urllib.error
 
 # msvcrt is Windows-only and used for non-blocking key detection in the console.
 try:

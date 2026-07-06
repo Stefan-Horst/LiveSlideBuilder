@@ -79,8 +79,14 @@ def test_claude_builder_no_key():
     assert builder.detail == "no API key"
 
 
+def test_claude_builder_no_model():
+    builder = slides.ClaudeBuilder("sk-ant-fake")   # key but no model -> unavailable
+    assert not builder.available
+    assert builder.detail == "no CLAUDE_MODEL set in .env"
+
+
 def test_claude_builder_build_parses(monkeypatch):
-    builder = slides.ClaudeBuilder("sk-ant-fake")   # anthropic installed -> available
+    builder = slides.ClaudeBuilder("sk-ant-fake", "claude-opus-4-8")  # installed -> avail
     assert builder.available
     canned = json.dumps({"title": "T", "body": [{"kind": "bullet", "level": 0, "text": "x"}]})
     monkeypatch.setattr(builder, "_call", lambda text, structured: canned)
@@ -89,7 +95,7 @@ def test_claude_builder_build_parses(monkeypatch):
 
 
 def test_claude_builder_error_returns_none(monkeypatch):
-    builder = slides.ClaudeBuilder("sk-ant-fake")
+    builder = slides.ClaudeBuilder("sk-ant-fake", "claude-opus-4-8")
 
     def boom(text, structured):
         raise RuntimeError("boom")
@@ -108,10 +114,21 @@ def test_routing_heuristic_when_no_engine():
 
 
 def test_routing_key_selects_claude():
+    # CLAUDE_MODEL comes from the environment (conftest pins it, like .env does).
     builder = slides.SlideBuilder(api_key="sk-ant-fake", use_ollama=True)
     assert builder.claude is not None and builder.claude.available
+    assert builder.claude.model == "claude-opus-4-8"
     assert builder.ollama is None            # ollama not started when claude is active
     assert builder.uses_model and "Claude" in builder.backend
+
+
+def test_routing_key_without_model_falls_back(monkeypatch):
+    # A key but no CLAUDE_MODEL anywhere: Claude can't run, so we fall back.
+    monkeypatch.delenv("CLAUDE_MODEL", raising=False)
+    builder = slides.SlideBuilder(api_key="sk-ant-fake", use_ollama=False)
+    assert builder.claude is not None and not builder.claude.available
+    assert not builder.uses_model
+    assert "heuristic" in builder.backend
 
 
 def test_routing_no_key_uses_ollama(monkeypatch):
