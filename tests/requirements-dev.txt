@@ -1,0 +1,6 @@
+# Development / test dependencies (not needed to run the app).
+# Install:  .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+# Run:      .\.venv\Scripts\python.exe -m pytest
+# Fast (unit only):        ... -m pytest tests/unit
+# Skip heavier tests:      ... -m pytest -m "not integration"
+pytest

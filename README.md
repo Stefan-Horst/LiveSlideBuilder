@@ -221,3 +221,27 @@ webcam, brand names, ...). The first match wins. If none match, the Windows
 default input device is used. If there is no input device at all, the program
 prints an error and exits. Edit `EXTERNAL_KEYWORDS` / `BUILTIN_KEYWORDS` near
 the top of `live_slide_builder.py` to tune this for your hardware.
+
+## Tests
+
+Tests live in `tests/`, organised **by type then module**:
+
+```
+tests/
+  unit/          fast, offline, no models — cue detection, key handling, the
+                 transcript writer, language/quality resolution, the segmenter,
+                 mic selection, slide-layout helpers, builder routing
+  integration/   offline but heavier — design loading + rendering, the threaded
+                 slide system, and the full cue / ENTER part flow
+```
+
+External services are stubbed, so the suite makes **no network request and never
+a paid Claude call**. The one live-Ollama test auto-skips when Ollama isn't
+running.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt   # once
+.\.venv\Scripts\python.exe -m pytest                # full suite (~13 s)
+.\.venv\Scripts\python.exe -m pytest tests/unit     # fast unit-only (~1 s)
+.\.venv\Scripts\python.exe -m pytest -m "not integration"
+```

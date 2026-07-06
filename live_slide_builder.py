@@ -95,17 +95,29 @@ LANGUAGES = {
         },
     },
 }
+
+
+def resolve_language(code):
+    """Return the LANGUAGES entry for a language code, defaulting to English for
+    an unknown or empty code (case- and whitespace-insensitive)."""
+    return LANGUAGES.get((code or "en").strip().lower(), LANGUAGES["en"])
+
+
+def resolve_quality(quality):
+    """Normalise a VOSK_QUALITY value to 'performance' (default) or 'quality'."""
+    q = (quality or "performance").strip().lower()
+    return q if q in ("performance", "quality") else "performance"
+
+
 LANGUAGE = os.environ.get("LANGUAGE", "en").strip().lower()
 if LANGUAGE not in LANGUAGES:
     LANGUAGE = "en"
-_LANG = LANGUAGES[LANGUAGE]
+_LANG = resolve_language(LANGUAGE)
 LANGUAGE_NAME = _LANG["name"]
 NLTK_LANGUAGE = _LANG["nltk"]
 
 # Speech-to-text model quality: "performance" (default) or "quality".
-VOSK_QUALITY = os.environ.get("VOSK_QUALITY", "performance").strip().lower()
-if VOSK_QUALITY not in ("performance", "quality"):
-    VOSK_QUALITY = "performance"
+VOSK_QUALITY = resolve_quality(os.environ.get("VOSK_QUALITY"))
 
 # Offline Vosk speech-to-text model (auto-downloaded on first run for the
 # selected language + quality).
