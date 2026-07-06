@@ -784,7 +784,7 @@ class SlideSystem:
 if __name__ == "__main__":
     import sys
 
-    design = Design(os.path.join("designs", "coba"))
+    design = Design(os.path.join("designs", "example"))
     sample = {
         "title": "Quarterly Engineering Update and Roadmap",
         "body": [

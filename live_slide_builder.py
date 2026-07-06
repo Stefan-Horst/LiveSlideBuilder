@@ -145,7 +145,7 @@ CUE_PHRASE = _LANG["cue"]
 
 # Live visual slides: build a slide per part and show it in a window.
 SLIDES_ENABLED = True
-DESIGN_DIR = os.path.join("designs", "coba")
+DESIGN_DIR = os.path.join("designs", "example")
 
 # Key codes returned by msvcrt.getwch()
 KEY_SPACE = " "

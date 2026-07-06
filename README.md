@@ -151,7 +151,7 @@ phrase in the `LANGUAGES` table near the top of `live_slide_builder.py`.
 While recording, a window shows a slide for the **current part**, rebuilt as you
 speak (coalesced to the latest text). Each slide has a **title** and a **body**
 of bullet points (with sub-bullets / sub-headers / inline **bold**), rendered
-onto the design in `designs/coba/` and laid out inside that design's bounding
+onto the design in `designs/example/` and laid out inside that design's bounding
 boxes, with the date and part number in the footer. Saying the cue **resets the
 slide** for the new part; when a part ends (cue or stop) its slide is saved as
 `partNN.png` next to `partNN.txt`. `complete.txt`/`partNN.txt` are still written

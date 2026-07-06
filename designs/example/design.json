@@ -1,10 +1,9 @@
 {
-    "name": "coba",
+    "name": "example",
     "version": "1.0.0",
-    "description": "coba slide design",
+    "description": "example slide design",
     "size": [1920, 1080],
-    "background_image": "coba_background.png",
-    "example_image": "coba_example.png",
+    "background_image": "example_background.png",
     "fonts": {
         "title": {
             "font": "ARIALBOLDMT.OTF",
@@ -24,8 +23,8 @@
         }
     },
     "colors": {
-        "primary": [0, 46, 60],
-        "accent": [255, 215, 0]
+        "primary": [0, 0, 0],
+        "accent": [45, 187, 213]
     },
     "layout": {
         "title": [50, 40, 1780, 200],
