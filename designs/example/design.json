@@ -4,6 +4,7 @@
     "description": "example slide design",
     "size": [1920, 1080],
     "background_image": "example_background.png",
+    "background_color": [233, 233, 233],
     "fonts": {
         "title": {
             "font": "ARIALBOLDMT.OTF",

@@ -11,7 +11,7 @@ Pieces
                   Claude or a local Ollama model (offline) with a heuristic fallback.
 * SlideWindow   - a resizable Tkinter window (main thread) that displays the
                   slide, scaled to fit while keeping the design's aspect ratio
-                  (letterboxed with black on the leftover area).
+                  (gaps filled with the design's background colour).
 * SlideSystem   - a background worker that rebuilds the current part's slide as
                   speech arrives (coalesced), hands rendered images to the
                   window, saves the finished slide to PNG, and resets per part.
@@ -53,6 +53,8 @@ class Design:
         self.spec = spec
 
         self.size = tuple(spec["size"])
+        # Fill colour for the slide window's letterbox gaps (RGB); black default.
+        self.background_color = tuple(spec.get("background_color", (0, 0, 0)))
         self.colors = {k: tuple(v) for k, v in spec["colors"].items()}
         self.layout = {k: tuple(v) for k, v in spec["layout"].items()}
         self.elements = spec.get("elements", {})
@@ -635,11 +637,17 @@ class SlideBuilder:
 _RESAMPLE = getattr(Image, "Resampling", Image).LANCZOS
 
 
+def _rgb_to_hex(rgb):
+    """(r, g, b) -> Tk '#rrggbb' colour string."""
+    r, g, b = rgb
+    return f"#{int(r):02x}{int(g):02x}{int(b):02x}"
+
+
 def _fit_contain(src_size, container_size):
     """Largest (width, height) with src_size's aspect ratio that fits inside
     container_size. Used to letterbox/pillarbox the slide so a resized window
-    keeps the design's aspect ratio, with black filling the leftover gaps.
-    Returns (0, 0) if either size is degenerate."""
+    keeps the design's aspect ratio (the leftover gaps are filled with the
+    design's background colour). Returns (0, 0) if either size is degenerate."""
     sw, sh = src_size
     cw, ch = container_size
     if min(sw, sh, cw, ch) <= 0:
@@ -650,8 +658,9 @@ def _fit_contain(src_size, container_size):
 
 class SlideWindow:
     """Displays the current slide, scaled to fit the window while preserving the
-    design's aspect ratio; any leftover area is filled with black. The window is
-    resizable and can be maximized - the slide grows/shrinks to match."""
+    design's aspect ratio; any leftover area is filled with the design's
+    background colour. The window is resizable and can be maximized - the slide
+    grows/shrinks to match."""
 
     def __init__(self, design, max_w=1280, max_h=720, title="Live Slide"):
         import tkinter as tk
@@ -664,15 +673,17 @@ class SlideWindow:
         scale = min(max_w / w, max_h / h, 1.0)
         self.size = (int(w * scale), int(h * scale))   # initial window size
 
+        self._bg = _rgb_to_hex(design.background_color)   # letterbox fill colour
+
         self.root = tk.Tk()
         self.root.title(title)
-        self.root.configure(bg="black")
+        self.root.configure(bg=self._bg)
         self.root.geometry(f"{self.size[0]}x{self.size[1]}")
         self.root.minsize(320, max(1, int(320 * h / w)))
-        # A black label filling the window; the image is centred inside it, so
-        # the black background shows through wherever the window's aspect ratio
-        # differs from the design's (letterbox / pillarbox).
-        self.label = tk.Label(self.root, bg="black", bd=0)
+        # A label filling the window; the image is centred inside it, so the
+        # design's background colour shows through wherever the window's aspect
+        # ratio differs from the design's (letterbox / pillarbox).
+        self.label = tk.Label(self.root, bg=self._bg, bd=0)
         self.label.pack(fill="both", expand=True)
         self._photo = None
         self._image = None            # last slide shown (design-sized PIL image)

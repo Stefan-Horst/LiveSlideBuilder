@@ -33,3 +33,12 @@ def test_fit_preserves_aspect_ratio_within_rounding():
 def test_fit_degenerate_sizes_return_zero():
     assert slides._fit_contain((1920, 1080), (0, 500)) == (0, 0)
     assert slides._fit_contain((0, 0), (1280, 720)) == (0, 0)
+
+
+# --- _rgb_to_hex: design background colour -> Tk colour string -------------- #
+
+def test_rgb_to_hex_formats_two_digits_per_channel():
+    assert slides._rgb_to_hex((233, 233, 233)) == "#e9e9e9"
+    assert slides._rgb_to_hex((0, 0, 0)) == "#000000"
+    assert slides._rgb_to_hex((255, 255, 255)) == "#ffffff"
+    assert slides._rgb_to_hex((45, 187, 213)) == "#2dbbd5"

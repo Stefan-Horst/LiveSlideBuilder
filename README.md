@@ -175,8 +175,8 @@ stop) its slide is saved as `partNN.png` next to `partNN.txt`.
 `complete.txt`/`partNN.txt` are still written exactly as before.
 
 The window is **resizable** and can be maximized — the slide scales to fit while
-keeping the design's aspect ratio, and any leftover area is filled with black
-(letterbox/pillarbox).
+keeping the design's aspect ratio, and any leftover area is filled with the
+design's `background_color` from `design.json` (letterbox/pillarbox).
 
 ### Slide model: Claude API (online) or Ollama (offline)
 

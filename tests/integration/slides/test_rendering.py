@@ -10,6 +10,7 @@ pytestmark = pytest.mark.integration
 def test_design_loads(design_dir):
     design = slides.Design(design_dir)
     assert design.size == (1920, 1080)
+    assert design.background_color == (233, 233, 233)   # from design.json
     assert design.background.size == (1920, 1080)
     for role in ("title", "body", "header", "footer"):
         assert role in design.fonts
