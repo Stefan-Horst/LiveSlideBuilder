@@ -84,11 +84,6 @@ class Design:
 # Text layout helpers (word wrapping, inline bold)
 # --------------------------------------------------------------------------- #
 
-def _line_height(font, factor=1.18):
-    ascent, descent = font.getmetrics()
-    return int((ascent + descent) * factor)
-
-
 def _tokenize_bold(text):
     """Split text into (word, is_bold) tokens, honouring **markdown** bold."""
     tokens = []
@@ -141,6 +136,29 @@ def _wrap_plain(text, font, max_width):
 
 
 # --------------------------------------------------------------------------- #
+# Rendering layout constants
+#
+# Tunable spacing/indentation used when laying out a slide's text. Horizontal
+# offsets are in pixels, measured from the relevant bounding box's left edge;
+# the *_FACTOR values are multiples of a line height.
+# --------------------------------------------------------------------------- #
+
+# Line height as a multiple of the font's (ascent + descent).
+LINE_HEIGHT_FACTOR = 1.18
+
+# Bullets.
+BULLET_GLYPH = "•"
+BULLET_TEXT_GAP = 34          # px from a bullet glyph to the start of its text
+SUBBULLET_INDENT = 44         # px extra indent for a level-1 (sub-)bullet
+
+# Vertical spacing between blocks, as a fraction of the body line height.
+BULLET_SPACING_FACTOR = 0.2   # gap added after each bullet
+HEADER_SPACING_FACTOR = 0.4   # gap added above a sub-header (except the first item)
+
+# How far a block may overflow its bounding box before being cut, in lines.
+TITLE_OVERFLOW_LINES = 1
+
+# --------------------------------------------------------------------------- #
 # Rendering
 # --------------------------------------------------------------------------- #
 
@@ -158,7 +176,7 @@ def render_slide(design, layout, page_number=1, date_str=""):
     title_lh = _line_height(title_font)
     y = ty0
     for line in _wrap_plain(layout.get("title", ""), title_font, tx1 - tx0):
-        if y + title_lh > ty1 + title_lh:       # allow slight overflow of 1 line
+        if y + title_lh > ty1 + title_lh * TITLE_OVERFLOW_LINES:
             break
         draw.text((tx0, y), line, font=title_font, fill=primary)
         y += title_lh
@@ -174,7 +192,10 @@ def render_slide(design, layout, page_number=1, date_str=""):
     body_ascent = body_font.getmetrics()[0]   # baseline offset shared by all runs
 
     # indentation per bullet level: (bullet_x, text_x)
-    indents = {0: (bx0, bx0 + 34), 1: (bx0 + 44, bx0 + 78)}
+    indents = {
+        0: (bx0, bx0 + BULLET_TEXT_GAP),
+        1: (bx0 + SUBBULLET_INDENT, bx0 + SUBBULLET_INDENT + BULLET_TEXT_GAP),
+    }
 
     y = by0
     for i, item in enumerate(layout.get("body", [])):
@@ -185,7 +206,7 @@ def render_slide(design, layout, page_number=1, date_str=""):
 
         if kind == "header":
             if i > 0:
-                y += int(body_lh * 0.4)          # spacing above a sub-header
+                y += int(body_lh * HEADER_SPACING_FACTOR)   # spacing above a sub-header
             for line in _wrap_plain(text, header_font, bx1 - bx0):
                 if y + header_lh > by1:
                     return _finish(img, draw, design, page_number, date_str)
@@ -200,14 +221,14 @@ def render_slide(design, layout, page_number=1, date_str=""):
         # bullet glyph on the first line
         if y + body_lh > by1:
             break
-        draw.text((bullet_x, y + body_ascent), "•", font=body_font, fill=primary,
+        draw.text((bullet_x, y + body_ascent), BULLET_GLYPH, font=body_font, fill=primary,
                   anchor="ls")
         for line in wrapped:
             if y + body_lh > by1:
                 break
             _draw_runs(draw, text_x, y + body_ascent, line, primary, space_w)
             y += body_lh
-        y += int(body_lh * 0.2)                 # small gap between bullets
+        y += int(body_lh * BULLET_SPACING_FACTOR)   # small gap between bullets
 
     return _finish(img, draw, design, page_number, date_str)
 
@@ -226,6 +247,11 @@ def _finish(img, draw, design, page_number, date_str):
         draw.text(tuple(el["position"]), str(page_number), font=font,
                   fill=footer_color, anchor="ra")
     return img
+
+
+def _line_height(font, factor=LINE_HEIGHT_FACTOR):
+    ascent, descent = font.getmetrics()
+    return int((ascent + descent) * factor)
 
 
 def blank_slide(design, date_str=""):
