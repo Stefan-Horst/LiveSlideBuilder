@@ -145,6 +145,12 @@ BUILTIN_KEYWORDS = (
     "intel smart sound", "microphone array", "synaptics", "amd audio",
 )
 
+# Preferred microphone by name, set via MICROPHONE in .env. Matched as a partial,
+# case-insensitive substring against device names; the first match wins. If empty
+# or no device matches, fall back to automatic selection (first external-looking
+# device, else the system default, else the first input).
+PREFERRED_MIC_NAME = os.environ.get("MICROPHONE", "").strip()
+
 # Where transcripts are written. Each recording session gets its own subfolder:
 #   <OUTPUT_DIR>/<timestamp>/complete.txt  +  part01.txt, part02.txt, ...
 OUTPUT_DIR = "transcripts"
@@ -216,17 +222,39 @@ def list_input_devices(sd):
     return [(i, d) for i, d in enumerate(devices) if d.get("max_input_channels", 0) > 0]
 
 
-def select_microphone(sd):
+def _first_input_matching(inputs, wanted):
+    """First (index, name) whose device name contains `wanted` (already
+    lower-cased), or None. Used for the MICROPHONE preferred-name lookup."""
+    for idx, info in inputs:
+        if wanted in info["name"].lower():
+            return idx, info["name"]
+    return None
+
+
+def select_microphone(sd, preferred_name=None):
     """
     Choose a microphone according to the spec:
-      1. first 'external' input device (by name heuristic),
+      0. if a preferred name is given (MICROPHONE in .env), the first input
+         device whose name contains it (partial, case-insensitive),
+      1. else the first 'external' input device (by name heuristic),
       2. else the system default input device,
       3. else the first available input device.
     Returns (device_index, device_name) or (None, None) if none exist.
     """
+    if preferred_name is None:
+        preferred_name = PREFERRED_MIC_NAME
     inputs = list_input_devices(sd)
     if not inputs:
         return None, None
+
+    # 0) Preferred device by (partial, case-insensitive) name; first match wins.
+    wanted = preferred_name.strip().lower()
+    if wanted:
+        match = _first_input_matching(inputs, wanted)
+        if match is not None:
+            return match
+        print(f'Note: no microphone matched MICROPHONE="{preferred_name}"; '
+              "using automatic selection.")
 
     # 1) First external-looking device.
     for idx, info in inputs:

@@ -1,18 +1,18 @@
 # Live Slide Builder
 
 Turns live microphone speech into presentation **slides** based on specified designs. While you talk, the
-app transcribes **offline**, splits the text into sentences, and builds a slide
+app transcribes offline, splits the text into sentences, and builds a slide
 for each part of your talk — shown live in a separate window and saved as a PNG.
-Split your talk into parts by **voice** (a cue phrase) and switch the spoken
-**language** (English / German). The full transcript is saved too (`complete.txt`
+Split your talk into parts by voice (a cue phrase) and switch the spoken
+language (English / German). The full transcript is saved too (`complete.txt`
 plus per-part `.txt`).
 
 ## How it works
 
 | Step | Library | Notes |
 |------|---------|-------|
-| Audio capture | `sounddevice` | First external mic (by name), else default mic |
-| Speech-to-text | `vosk` | Offline, streaming, **no LLM**; downloads a model on first run (size depends on language/quality) |
+| Audio capture | `sounddevice` | `MICROPHONE` name if set, else first external mic, else default |
+| Speech-to-text | `vosk` | Offline, streaming, no LLM; downloads a model on first run (size depends on language/quality) |
 | Punctuation restore | `deepmultilingualpunctuation` | Token-classification model; downloads on first run |
 | Sentence split | `nltk` | `punkt` tokenizer, downloaded on first run |
 | Slide layout | Claude API *or* Ollama (local) | Claude API if `ANTHROPIC_API_KEY` is in `.env`, else local Ollama; heuristic fallback |
@@ -75,6 +75,21 @@ files grow live while you talk.
 SPACE to pause — audio captured while paused is discarded, so it never reaches
 the transcript or the slides (speech *up to* the pause is kept) — and press SPACE
 again to resume. Works from the console or the slide window.
+
+## Microphone
+
+By default the app picks the first **external** microphone it recognises (by
+name), then the system default, then the first input device. To force a specific
+microphone, set `MICROPHONE` in `.env` to part of its name:
+
+```
+MICROPHONE=Yeti
+```
+
+The match is a **partial, case-insensitive** substring (so `yeti` matches
+"Blue Yeti X"), and the **first** matching device wins. If the name isn't found
+(or `MICROPHONE` is blank), the app prints a note and uses the automatic
+selection above.
 
 ## Language (English / German)
 
