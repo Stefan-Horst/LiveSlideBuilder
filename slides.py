@@ -9,8 +9,9 @@ Pieces
                   PIL image, respecting the design's bounding boxes.
 * SlideBuilder  - turns the accumulated speech of a part into a SlideLayout, using
                   Claude or a local Ollama model (offline) with a heuristic fallback.
-* SlideWindow   - a Tkinter window (main thread) that displays the slide,
-                  scaled to fit the screen.
+* SlideWindow   - a resizable Tkinter window (main thread) that displays the
+                  slide, scaled to fit while keeping the design's aspect ratio
+                  (letterboxed with black on the leftover area).
 * SlideSystem   - a background worker that rebuilds the current part's slide as
                   speech arrives (coalesced), hands rendered images to the
                   window, saves the finished slide to PNG, and resets per part.
@@ -629,8 +630,28 @@ class SlideBuilder:
 # Slide window (Tkinter, main thread only)
 # --------------------------------------------------------------------------- #
 
+# Resampling filter for scaling the slide to the window. Pillow >= 9.1 moved the
+# enum to Image.Resampling; fall back to the old top-level constant on older ones.
+_RESAMPLE = getattr(Image, "Resampling", Image).LANCZOS
+
+
+def _fit_contain(src_size, container_size):
+    """Largest (width, height) with src_size's aspect ratio that fits inside
+    container_size. Used to letterbox/pillarbox the slide so a resized window
+    keeps the design's aspect ratio, with black filling the leftover gaps.
+    Returns (0, 0) if either size is degenerate."""
+    sw, sh = src_size
+    cw, ch = container_size
+    if min(sw, sh, cw, ch) <= 0:
+        return (0, 0)
+    scale = min(cw / sw, ch / sh)
+    return (max(1, int(sw * scale)), max(1, int(sh * scale)))
+
+
 class SlideWindow:
-    """A window that displays the current slide image, scaled to fit."""
+    """Displays the current slide, scaled to fit the window while preserving the
+    design's aspect ratio; any leftover area is filled with black. The window is
+    resizable and can be maximized - the slide grows/shrinks to match."""
 
     def __init__(self, design, max_w=1280, max_h=720, title="Live Slide"):
         import tkinter as tk
@@ -638,28 +659,65 @@ class SlideWindow:
         self._tk = tk
         self._imagetk = ImageTk
 
-        w, h = design.size
+        self.design_size = tuple(design.size)          # source of the aspect ratio
+        w, h = self.design_size
         scale = min(max_w / w, max_h / h, 1.0)
-        self.size = (int(w * scale), int(h * scale))
+        self.size = (int(w * scale), int(h * scale))   # initial window size
 
         self.root = tk.Tk()
         self.root.title(title)
-        self.root.configure(bg="white")
-        self.label = tk.Label(self.root, bg="white")
-        self.label.pack()
+        self.root.configure(bg="black")
+        self.root.geometry(f"{self.size[0]}x{self.size[1]}")
+        self.root.minsize(320, max(1, int(320 * h / w)))
+        # A black label filling the window; the image is centred inside it, so
+        # the black background shows through wherever the window's aspect ratio
+        # differs from the design's (letterbox / pillarbox).
+        self.label = tk.Label(self.root, bg="black", bd=0)
+        self.label.pack(fill="both", expand=True)
         self._photo = None
+        self._image = None            # last slide shown (design-sized PIL image)
+        self._display_size = None     # size the slide is currently scaled to
         self._closed = False
         self._keys = queue.Queue()
         self.root.bind("<space>", lambda e: self._keys.put("space"))
         self.root.bind("<Escape>", lambda e: self._keys.put("esc"))
         self.root.bind("<Return>", lambda e: self._keys.put("enter"))
+        self.root.bind("<Configure>", self._on_configure)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def show(self, pil_image):
         if self._closed:
             return
-        self._photo = self._imagetk.PhotoImage(pil_image.resize(self.size))
+        self._image = pil_image
+        self._render(force=True)
+
+    def _container_size(self):
+        """Current drawable size, falling back to the initial size before the
+        window has been realised (winfo_* returns 1 until first drawn)."""
+        cw, ch = self.label.winfo_width(), self.label.winfo_height()
+        return self.size if cw <= 1 or ch <= 1 else (cw, ch)
+
+    def _render(self, force=False, container=None):
+        """Scale the current slide to fit `container` (or the live window size)
+        while preserving the design's aspect ratio, and show it. Skips work when
+        the fit size is unchanged, unless force=True."""
+        if self._closed or self._image is None:
+            return
+        if container is None:
+            container = self._container_size()
+        target = _fit_contain(self.design_size, container)
+        if target == (0, 0) or (not force and target == self._display_size):
+            return
+        self._display_size = target
+        self._photo = self._imagetk.PhotoImage(self._image.resize(target, _RESAMPLE))
         self.label.configure(image=self._photo)
+
+    def _on_configure(self, event):
+        # The event carries the window's new size directly, which - unlike
+        # winfo_* queried during the same event - is already up to date, so the
+        # slide re-scales without a one-frame lag. Ignore child-widget events.
+        if event.widget is self.root:
+            self._render(container=(event.width, event.height))
 
     def pump(self):
         if self._closed:

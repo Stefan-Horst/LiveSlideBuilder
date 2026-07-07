@@ -174,6 +174,10 @@ Saying the cue **resets the slide** for the new part; when a part ends (cue or
 stop) its slide is saved as `partNN.png` next to `partNN.txt`.
 `complete.txt`/`partNN.txt` are still written exactly as before.
 
+The window is **resizable** and can be maximized — the slide scales to fit while
+keeping the design's aspect ratio, and any leftover area is filled with black
+(letterbox/pillarbox).
+
 ### Slide model: Claude API (online) or Ollama (offline)
 
 The slide layout is built by a language model, chosen at **program start**.
