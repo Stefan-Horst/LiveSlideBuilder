@@ -30,16 +30,16 @@
     "layout": {
         "title": [50, 40, 1780, 200],
         "body": [50, 240, 1870, 1000],
-        "footer": [50, 1040, 1870, 1060]
+        "footer": [50, 1020, 1870, 1040]
     },
     "elements": {
         "date": {
             "font": "footer",
-            "position": [50, 1040]
+            "position": [50, 1030]
         },
         "page": {
             "font": "footer",
-            "position": [1860, 1040]
+            "position": [1860, 1030]
         }
     }
 }
