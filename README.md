@@ -7,6 +7,33 @@ Split your talk into parts by voice (a cue phrase) and switch the spoken
 language (English / German). The full transcript is saved too (`complete.txt`
 plus per-part `.txt`).
 
+## Example
+
+This is an unedited exemplary transcript & generated slides:
+
+<img src="./sample_transcript/part01.png" alt="Sample Slide 1" width=960 />
+<img src="./sample_transcript/part02.png" alt="Sample Slide 2" width=960 />
+
+```
+okay, so to start i go with a table of contents for today's presentation.
+first i will talk about the pros and cons of metal ice cubes vs water ice cubes.
+then i will talk about types of metal ice cubes.
+next i will talk about the market for them.
+and lastly, i'll give an outlook on how we can integrate them into our products.
+the.
+the go to the next slide.
+the or.
+on this slide i will present the pros and cons of metal ice cubes.
+that start with the pros saw the first pro metal ice cubes to not melt them.
+meaning no additional wall targets in the drink.
+secondly, they are reusable and finally, they can come in any design.
+now for the cons of metal ice cubes.
+first, little ice cubes don't cool as efficiently as water ice cubes.
+secondly, they are inevitable and dangerous when swallowed.
+and lastly, metal ice cubes have a higher cost than what ice cubes.
+the.
+```
+
 ## How it works
 
 | Step | Library | Notes |
