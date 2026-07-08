@@ -559,7 +559,7 @@ def heuristic_layout(sentences):
     if len(kws) >= 2:
         title = " ".join(w.capitalize() for w in kws)
     else:
-        title = " ".join(re.sub(r"[.!?]+$", "", sentences[0]).split()[:8])
+        title = " ".join(sentences[0].rstrip(".!?").split()[:8])
 
     body = []
     for s in sentences:
