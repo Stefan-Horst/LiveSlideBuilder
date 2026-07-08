@@ -626,7 +626,9 @@ def record_and_transcribe(sd, recognizer, device_idx, samplerate, segment, write
         finalize_current_slide()                # save the finished part's slide
         state["part_dirty"] = False
         if slide_system is not None:
-            slide_system.reset()                # clean slide for the new part
+            # Next part's number: parts grow lazily (empty parts are never
+            # created), so the upcoming part is the current count + 1.
+            slide_system.reset(len(writer.parts) + 1)   # clean slide for the new part
 
     def segmentation_worker():
         # Processes text_q in order: utterances, the `advance` sentinel (ENTER),

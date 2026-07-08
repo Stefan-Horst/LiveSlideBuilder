@@ -35,6 +35,15 @@ def test_blank_slide(design_dir):
     assert slides.blank_slide(design, "5 July 2026").size == (1920, 1080)
 
 
+def test_blank_slide_renders_its_page_number(design_dir):
+    # The footer number must follow page_number (the bug: blank was always "1").
+    design = slides.Design(design_dir)
+    one = slides.blank_slide(design, "5 July 2026", page_number=1)
+    two = slides.blank_slide(design, "5 July 2026", page_number=2)
+    assert one.size == two.size == (1920, 1080)
+    assert one.tobytes() != two.tobytes()      # the footer page number differs
+
+
 def test_render_overflow_does_not_crash(design_dir):
     design = slides.Design(design_dir)
     layout = {"title": "T", "body": [

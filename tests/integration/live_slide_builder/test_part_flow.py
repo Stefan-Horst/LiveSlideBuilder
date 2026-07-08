@@ -34,13 +34,13 @@ def test_cue_and_enter_advance_end_to_end(design_dir, tmp_path):
         writer.add_cue(sentence)
         finalize()
         state["dirty"] = False
-        system.reset()
+        system.reset(len(writer.parts) + 1)
 
     def enter():
         writer.next_part()
         finalize()
         state["dirty"] = False
-        system.reset()
+        system.reset(len(writer.parts) + 1)
 
     try:
         add("welcome to part one.")

@@ -284,9 +284,11 @@ def _line_height(font, factor=LINE_HEIGHT_FACTOR):
     return int((ascent + descent) * factor)
 
 
-def blank_slide(design, date_str=""):
-    """A clean slide (background only) for the start of a new part."""
-    return render_slide(design, {"title": "", "body": []}, page_number=1, date_str=date_str)
+def blank_slide(design, date_str="", page_number=1):
+    """A clean slide (background only) for the start of a new part, showing the
+    given part/page number in the footer."""
+    return render_slide(design, {"title": "", "body": []},
+                        page_number=page_number, date_str=date_str)
 
 
 # --------------------------------------------------------------------------- #
@@ -824,7 +826,7 @@ class SlideSystem:
         self._page = 1
         self._version = 0
         self._last_built = 0
-        blank = blank_slide(design, date_str)
+        blank = blank_slide(design, date_str, self._page)
         self._current = blank
         self._gui_q.put(blank)
         self._worker = threading.Thread(target=self._run, daemon=True)
@@ -840,8 +842,9 @@ class SlideSystem:
     def finalize(self, png_path, page):
         self._event_q.put(("finalize", png_path, page))
 
-    def reset(self):
-        self._event_q.put(("reset",))
+    def reset(self, page):
+        """Show a clean slide for a new part, numbered `page`."""
+        self._event_q.put(("reset", page))
 
     def stop(self):
         self._event_q.put(("stop",))
@@ -865,7 +868,7 @@ class SlideSystem:
     # ---- worker ----
     def _render(self, text, page):
         if not text:
-            return blank_slide(self.design, self.date_str)
+            return blank_slide(self.design, self.date_str, page)
         layout = self.builder.build(text)
         return render_slide(self.design, layout, page_number=page, date_str=self.date_str)
 
@@ -880,11 +883,13 @@ class SlideSystem:
                 if ev[0] == "stop":
                     break
                 if ev[0] == "reset":
+                    page = ev[1]
                     with self._lock:
                         self._text = []
+                        self._page = page
                         self._version += 1
                         self._last_built = self._version
-                    self._current = blank_slide(self.design, self.date_str)
+                    self._current = blank_slide(self.design, self.date_str, page)
                     self._gui_q.put(self._current)
                     continue
                 if ev[0] == "finalize":
