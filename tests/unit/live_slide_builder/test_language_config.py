@@ -30,7 +30,7 @@ def test_resolve_quality():
 def test_languages_table_shape():
     for code in ("en", "de"):
         cfg = lt.LANGUAGES[code]
-        assert {"name", "nltk", "cue", "vosk_models"} <= set(cfg)
+        assert {"name", "nltk", "vosk_models"} <= set(cfg)
         assert set(cfg["vosk_models"]) == {"performance", "quality"}
 
 
@@ -51,4 +51,5 @@ def test_module_constants_reflect_env():
     assert lt.VOSK_QUALITY == "performance"
     assert lt.VOSK_MODEL_NAME == "vosk-model-en-us-0.22-lgraph"
     assert lt.VOSK_MODEL_URL.endswith("vosk-model-en-us-0.22-lgraph.zip")
-    assert lt.CUE_PHRASE == "go to the next slide"
+    # conftest sets CUE_PHRASES_EN="go to the next slide" and LANGUAGE=en.
+    assert lt.CUE_PHRASES == ["go to the next slide"]

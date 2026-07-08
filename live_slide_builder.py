@@ -69,7 +69,8 @@ except Exception:
 
 # Spoken language. Set LANGUAGE in .env to "en" (English) or "de" (German). Each
 # entry selects the Vosk speech-to-text models, the nltk sentence-splitting
-# language, the cue phrase, and the language the slides are written in.
+# language, and the language the slides are written in. (The voice cue phrases
+# are configured separately, per language, via CUE_PHRASES_<LANG> in .env.)
 #
 # Each language has two Vosk models, chosen with VOSK_QUALITY in .env:
 #   "performance" -> smaller, faster, lower latency (default)
@@ -78,7 +79,6 @@ LANGUAGES = {
     "en": {
         "name": "English",
         "nltk": "english",
-        "cue": "go to the next slide",
         "vosk_models": {
             "performance": "vosk-model-en-us-0.22-lgraph",   # ~128 MB
             "quality": "vosk-model-en-us-0.22",              # ~1.8 GB
@@ -87,7 +87,6 @@ LANGUAGES = {
     "de": {
         "name": "German",
         "nltk": "german",
-        "cue": "spring zur nächsten folie",
         "vosk_models": {
             "performance": "vosk-model-small-de-0.15",       # ~45 MB
             "quality": "vosk-model-de-0.21",                 # ~1.9 GB
@@ -106,6 +105,15 @@ def resolve_quality(quality):
     """Normalise a VOSK_QUALITY value to 'performance' (default) or 'quality'."""
     q = (quality or "performance").strip().lower()
     return q if q in ("performance", "quality") else "performance"
+
+
+def parse_cue_phrases(raw):
+    """Parse a CUE_PHRASES_<LANG> value (a '|'-separated list of cue sentences)
+    into a list of phrases, trimmed with empty entries dropped. Returns [] for an
+    empty or unset value, which means "no voice cue" (advance parts with ENTER)."""
+    if not raw:
+        return []
+    return [p.strip() for p in raw.split("|") if p.strip()]
 
 
 LANGUAGE = os.environ.get("LANGUAGE", "en").strip().lower()
@@ -155,10 +163,12 @@ PREFERRED_MIC_NAME = os.environ.get("MICROPHONE", "").strip()
 #   <OUTPUT_DIR>/<timestamp>/complete.txt  +  part01.txt, part02.txt, ...
 OUTPUT_DIR = "transcripts"
 
-# Saying this sentence starts a new part file (language-specific - set in the
-# LANGUAGES table above). Matched case- and punctuation-insensitively, and is
-# never written to any file.
-CUE_PHRASE = _LANG["cue"]
+# Voice cue phrases that start a new part, for the active language. Configured in
+# .env as CUE_PHRASES_<LANG> (e.g. CUE_PHRASES_EN / CUE_PHRASES_DE), a "|"-
+# separated list so more than one phrase can be given. Matched case- and
+# punctuation-insensitively and never written to any file. Empty or unset means
+# no voice cue - parts are then advanced only with the ENTER key.
+CUE_PHRASES = parse_cue_phrases(os.environ.get(f"CUE_PHRASES_{LANGUAGE.upper()}"))
 
 # Live visual slides: build a slide per part and show it in a window.
 SLIDES_ENABLED = True
@@ -491,17 +501,26 @@ def _normalize(text):
     return re.sub(r"\s+", " ", text).strip()
 
 
-_CUE_NORMALIZED = _normalize(CUE_PHRASE)
+# The configured cue phrases, normalized once for matching (empty when no cue).
+_CUE_NORMALIZED = [_normalize(p) for p in CUE_PHRASES]
 
 
-def is_cue(sentence):
-    """True if the part-splitting cue phrase appears in a segmented sentence.
+def is_cue(sentence, cues=None):
+    """True if any configured cue phrase appears in a segmented sentence.
 
-    Matched as a whole phrase on word boundaries (not necessarily the entire
-    sentence), so a stray word the recognizer adds before or after the cue - e.g.
-    "einen spring zur nächsten folie" - still triggers a new part."""
+    Each cue is matched as a whole phrase on word boundaries (not necessarily the
+    entire sentence), so a stray word the recognizer adds before or after the cue
+    - e.g. "einen spring zur nächsten folie" - still triggers a new part. With no
+    cues configured, this is always False and parts advance only with ENTER.
+
+    `cues` is the list of already-normalized phrases to match (defaults to the
+    module's configured list)."""
+    if cues is None:
+        cues = _CUE_NORMALIZED
+    if not cues:
+        return False
     norm = f" {_normalize(sentence)} "
-    return f" {_CUE_NORMALIZED} " in norm
+    return any(f" {c} " in norm for c in cues)
 
 
 # --------------------------------------------------------------------------- #
@@ -908,7 +927,9 @@ def main():
     print("\nReady.")
     print("  SPACE  = start recording  (then pause / resume)")
     print("  ENTER  = next slide / part")
-    print(f'  say "{CUE_PHRASE}" = next slide / part, by voice')
+    if CUE_PHRASES:
+        shown = " / ".join(f'"{p}"' for p in CUE_PHRASES)
+        print(f"  say {shown} = next slide / part, by voice")
     print("  ESC    = stop recording and save (console or slide window)")
     print("  Ctrl+C = stop (files written so far are kept)")
     try:

@@ -21,6 +21,8 @@ os.environ["VOSK_QUALITY"] = "performance"
 os.environ["DESIGN"] = "example"
 os.environ["CLAUDE_MODEL"] = "claude-opus-4-8"
 os.environ["MICROPHONE"] = ""
+os.environ["CUE_PHRASES_EN"] = "go to the next slide"
+os.environ["CUE_PHRASES_DE"] = "spring zur nächsten folie"
 os.environ["ANTHROPIC_API_KEY"] = ""
 
 import pytest

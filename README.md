@@ -64,7 +64,7 @@ python -m venv .venv
 
 - **SPACE** — start recording; **press again while recording to pause, once more to resume**
 - **ENTER** — go to the next slide / part
-- say **"go to the next slide"** (the cue phrase) — the same, by voice
+- say a **cue phrase** (default **"go to the next slide"**) — the same, by voice
 - **ESC** — stop recording and save
 - **F5** — toggle the slide window fullscreen (on/off)
 - **Ctrl+C** — stop early (files written so far are kept)
@@ -105,7 +105,8 @@ This switches the whole pipeline:
 - **Speech-to-text** — the Vosk model for the language + quality (see below),
   auto-downloaded on first run after you change it.
 - **Sentence splitting** — nltk uses the right language.
-- **Cue phrase** — `"go to the next slide"` / `"spring zur nächsten folie"`.
+- **Voice cue** — the active language picks its cue list (`CUE_PHRASES_EN` /
+  `CUE_PHRASES_DE`, see [Splitting into parts](#splitting-into-parts)).
 - **Slides** — the model is told to write the title and bullets in that language.
 
 ### Speech-to-text quality
@@ -124,9 +125,10 @@ quality for both languages; switching `VOSK_QUALITY` later downloads its model o
 the next run.
 
 The punctuation model and the Arial fonts already cover both languages. To add a
-language, change a cue, or swap a model, edit the `LANGUAGES` table near the top
-of `live_slide_builder.py`. Note the no-AI **heuristic fallback is English-tuned**,
-so for German prefer the Claude API or an Ollama model.
+language or swap a model, edit the `LANGUAGES` table near the top of
+`live_slide_builder.py` (cue phrases live in `.env` — see below). Note the no-AI
+**heuristic fallback is English-tuned**, so for German prefer the Claude API or an
+Ollama model.
 
 ## Output files
 
@@ -152,15 +154,32 @@ transcripts/
 ## Splitting into parts
 
 Advance to the next part (and its slide) either by **pressing ENTER** or by
-**saying the cue phrase** — **"go to the next slide"** (English) or **"spring zur
-nächsten folie"** (German). Either way, speech you said just before you advance
-stays in the part you're leaving; anything before the first split goes into
-`part01.txt`.
+**saying a cue phrase** — by default **"go to the next slide"** (English) or
+**"spring zur (/auf die) nächste(n) folie"** (German). Either way, speech you said just before
+you advance stays in the part you're leaving; anything before the first split goes
+into `part01.txt`.
 
 The spoken cue is detected case- and punctuation-insensitively but must be its
 **own sentence** — pause briefly before and after it so the recognizer treats it
-as a separate utterance. The cue follows the `LANGUAGE` setting; change either
-phrase in the `LANGUAGES` table near the top of `live_slide_builder.py`.
+as a separate utterance.
+
+### Configuring the cue phrases
+
+Cue phrases live in `.env`, per language, as a `|`-separated list — so you can
+have **more than one** phrase trigger the next part (handy when the recognizer
+tends to hear a slightly different wording):
+
+```
+CUE_PHRASES_EN=go to the next slide|next slide please
+CUE_PHRASES_DE=spring zur nächsten folie|nächste folie
+```
+
+The app uses the list for the active `LANGUAGE`. **Leave a value empty for no
+voice cue** — then parts advance only with the **ENTER** key:
+
+```
+CUE_PHRASES_EN=
+```
 
 ## Live slides
 
