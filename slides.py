@@ -659,8 +659,8 @@ def _fit_contain(src_size, container_size):
 class SlideWindow:
     """Displays the current slide, scaled to fit the window while preserving the
     design's aspect ratio; any leftover area is filled with the design's
-    background colour. The window is resizable and can be maximized - the slide
-    grows/shrinks to match."""
+    background colour. The window is resizable, can be maximized, and toggles
+    fullscreen with F5 - the slide grows/shrinks to match."""
 
     def __init__(self, design, max_w=1280, max_h=720, title="Live Slide"):
         import tkinter as tk
@@ -689,10 +689,12 @@ class SlideWindow:
         self._image = None            # last slide shown (design-sized PIL image)
         self._display_size = None     # size the slide is currently scaled to
         self._closed = False
+        self._fullscreen = False
         self._keys = queue.Queue()
         self.root.bind("<space>", lambda e: self._keys.put("space"))
         self.root.bind("<Escape>", lambda e: self._keys.put("esc"))
         self.root.bind("<Return>", lambda e: self._keys.put("enter"))
+        self.root.bind("<F5>", self._toggle_fullscreen)
         self.root.bind("<Configure>", self._on_configure)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -729,6 +731,15 @@ class SlideWindow:
         # slide re-scales without a one-frame lag. Ignore child-widget events.
         if event.widget is self.root:
             self._render(container=(event.width, event.height))
+
+    def _toggle_fullscreen(self, *_):
+        """F5: toggle fullscreen. The resulting resize fires <Configure>, so the
+        slide re-scales and stays aspect-correct with the design background
+        filling any gaps. (ESC is reserved for stopping, so F5 also exits.)"""
+        if self._closed:
+            return
+        self._fullscreen = not self._fullscreen
+        self.root.attributes("-fullscreen", self._fullscreen)
 
     def pump(self):
         if self._closed:

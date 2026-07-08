@@ -66,6 +66,7 @@ python -m venv .venv
 - **ENTER** — go to the next slide / part
 - say **"go to the next slide"** (the cue phrase) — the same, by voice
 - **ESC** — stop recording and save
+- **F5** — toggle the slide window fullscreen (on/off)
 - **Ctrl+C** — stop early (files written so far are kept)
 
 Each completed sentence is appended to disk immediately (and flushed), so the
