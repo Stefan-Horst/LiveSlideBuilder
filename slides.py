@@ -88,54 +88,81 @@ class Design:
 # --------------------------------------------------------------------------- #
 
 def _tokenize_bold(text):
-    """Split text into (word, is_bold) tokens, honouring **markdown** bold."""
+    """Split text into (word, is_bold, space_before) tokens, honouring
+    **markdown** bold. `space_before` is False when a token should attach to the
+    previous one with no gap - e.g. a comma right after a **bold** word - so
+    punctuation never gets a stray leading space at a bold boundary."""
     tokens = []
     bold = False
+    pending_space = False           # whether a space precedes the next word
     for chunk in re.split(r"(\*\*)", text):
         if chunk == "**":
             bold = not bold
             continue
-        for word in chunk.split():
-            tokens.append((word, bold))
+        if not chunk:
+            continue
+        if chunk[0].isspace():
+            pending_space = True
+        words = chunk.split()
+        for i, word in enumerate(words):
+            tokens.append((word, bold, pending_space if i == 0 else True))
+        if words:
+            pending_space = chunk[-1].isspace()
     return tokens
 
 
 def _wrap_tokens(tokens, font_regular, font_bold, max_width):
     """Greedy word-wrap. Returns a list of lines; each line is a list of
-    (word, font) runs."""
+    (word, font, space_before) runs (space_before=False glues a token to the
+    previous one, e.g. a comma right after a **bold** word)."""
     lines = []
     current = []
     current_w = 0
     space_w = font_regular.getlength(" ")
-    for word, bold in tokens:
+    for word, bold, space_before in tokens:
         font = font_bold if bold else font_regular
         word_w = font.getlength(word)
-        extra = word_w + (space_w if current else 0)
-        if current and current_w + extra > max_width:
+        gap = space_w if (current and space_before) else 0
+        if current and current_w + gap + word_w > max_width:
             lines.append(current)
             current, current_w = [], 0
-            extra = word_w
-        current.append((word, font))
-        current_w += extra
+            gap = 0
+        current.append((word, font, space_before))
+        current_w += gap + word_w
     if current:
         lines.append(current)
     return lines or [[]]
 
 
 def _draw_runs(draw, x, baseline, line, fill, space_w):
-    """Draw a line of (word, font) runs on a shared baseline so that mixed
-    regular and bold text line up vertically. (Top-anchoring would misalign them
-    because the regular and bold fonts have different ascent metrics.)"""
+    """Draw a line of (word, font, space_before) runs on a shared baseline so that
+    mixed regular and bold text line up vertically. (Top-anchoring would misalign
+    them because the regular and bold fonts have different ascent metrics.) A run
+    with space_before=False attaches to the previous word with no gap, so a comma
+    after a **bold** word never gets a leading space."""
     cx = x
-    for word, font in line:
+    for i, (word, font, space_before) in enumerate(line):
+        if i and space_before:          # no leading space at the start of a line
+            cx += space_w
         draw.text((cx, baseline), word, font=font, fill=fill, anchor="ls")
-        cx += font.getlength(word) + space_w
+        cx += font.getlength(word)
+
+
+def _runs_to_text(line):
+    """Join a line of (word, font, space_before) runs back into a string,
+    honouring the space_before flags (so glued punctuation stays attached)."""
+    out = []
+    for i, (word, _, space_before) in enumerate(line):
+        if i and space_before:
+            out.append(" ")
+        out.append(word)
+    return "".join(out)
 
 
 def _wrap_plain(text, font, max_width):
     """Wrap plain (non-bold) text; returns list of strings."""
     lines = _wrap_tokens(_tokenize_bold(text), font, font, max_width)
-    return [" ".join(word for word, _ in line) for line in lines]
+    return [_runs_to_text(line) for line in lines]
 
 
 # --------------------------------------------------------------------------- #

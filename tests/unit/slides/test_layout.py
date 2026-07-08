@@ -6,9 +6,12 @@ import slides
 
 
 def test_tokenize_bold():
+    # tokens are (word, is_bold, space_before)
     assert slides._tokenize_bold("normal **bold words** back") == [
-        ("normal", False), ("bold", True), ("words", True), ("back", False)]
-    assert slides._tokenize_bold("plain text") == [("plain", False), ("text", False)]
+        ("normal", False, False), ("bold", True, True),
+        ("words", True, True), ("back", False, True)]
+    assert slides._tokenize_bold("plain text") == [
+        ("plain", False, False), ("text", False, True)]
 
 
 def test_normalize_layout_basic():
